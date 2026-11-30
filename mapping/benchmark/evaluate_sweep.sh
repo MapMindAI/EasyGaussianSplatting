@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Re-evaluate every training run directly under <runs_dir> (a sweep directory,
 # or a workspace holding gsplat_output_* runs) from its final checkpoint with a
-# new test_every, into <run>/renders_test_every_<N>/ (see doc/tools.md).
+# new test_every, into <run>/renders_test_every_<N>/ (see doc/tools.md), with
+# metrics only: no render images.
 # The workspace defaults to <runs_dir> or its parent. Runs where gsplat_train.sh does.
 set -euo pipefail
 
@@ -66,6 +67,7 @@ for run_dir in "${RUN_DIRS[@]}"; do
     --antialiased \
     --disable_viewer \
     --disable_video \
+    --skip_render_images \
     --ckpt "${checkpoint}" \
     --result_dir "${output_dir}" \
     2>&1 | tee "${output_dir}/evaluate.log" \

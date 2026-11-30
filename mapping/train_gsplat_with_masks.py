@@ -4,13 +4,14 @@
 gsplat's COLMAP dataset only carries one mask per camera (the undistortion
 ROI), so per-image masks are attached here instead: its __getitem__ is wrapped
 to load "<data_dir>/masks/<image_name>.png" alongside each image. Takes
-simple_trainer's own arguments, plus --job_parameters.
+simple_trainer's own arguments, plus --job_parameters and --skip_render_images.
 """
 import concurrent.futures
 import os
 import pathlib
 import runpy
 import sys
+import types
 
 # Running this file puts mapping/ on sys.path, where mapping/triton/ shadows the
 # triton package torch probes for on import.
@@ -382,6 +383,13 @@ def load_job_parameters():
     return parameters
 
 
+def skip_render_images(trainer_globals):
+    """Drop eval's side-by-side render PNGs, seconds each at full resolution; the metrics stay."""
+    imageio = trainer_globals["imageio"]
+    trainer_globals["imageio"] = types.SimpleNamespace(
+        imwrite=lambda *arguments, **keywords: None, get_writer=imageio.get_writer)
+
+
 original_cli = gsplat.distributed.cli
 
 
@@ -392,10 +400,15 @@ def cli_with_configuration(function, configuration, verbose=False):
     # runpy has defined them, through the globals of its main.
     record_per_image_metrics(function.__globals__["Runner"])
     save_scene_transform(function.__globals__, configuration.result_dir)
+    if render_images_skipped:
+        skip_render_images(function.__globals__)
     return original_cli(function, configuration, verbose=verbose)
 
 
 gsplat.distributed.cli = cli_with_configuration
+render_images_skipped = "--skip_render_images" in sys.argv
+if render_images_skipped:
+    sys.argv.remove("--skip_render_images")
 parameters = load_job_parameters()
 strategy_classes = [gsplat.strategy.DefaultStrategy, gsplat.strategy.MCMCStrategy]
 if parameters is not None and parameters.stop_regularization_after_refinement:
