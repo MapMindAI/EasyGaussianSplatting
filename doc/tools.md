@@ -334,11 +334,12 @@ mapping/benchmark/anisotropy_sweep.sh data/panorama [parameters.proto.txt] [weig
 ```
 
 `mapping/benchmark/grid_sweep.sh` trains every combination of the values given
-per `JobParameters` field, into `<workspace>/grid_sweep/<field>_<value>__...`.
-This example is 3 × 2 × 2 = 12 runs:
+per `JobParameters` field, into `<workspace>/grid_sweep/<field>_<value>__...`,
+without trajectory videos, then runs `evaluate_sweep.sh` below on the sweep at
+`--evaluate-every` (default 8). This example is 3 × 2 × 2 = 12 runs:
 
 ```
-mapping/benchmark/grid_sweep.sh data/panorama [parameters.proto.txt] \
+mapping/benchmark/grid_sweep.sh data/panorama [parameters.proto.txt] [--evaluate-every 8] \
   opacities_lr=0.1,0.05,0.01 min_opacity=0.01,0.1 opacity_reg_weight=0.001,0.01
 ```
 
