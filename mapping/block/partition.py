@@ -12,10 +12,8 @@ Gaussians a block keeps at merge:
 * graph: recursive spectral bisection of the rig-frame covisibility graph; a
   point goes to the block most of its observing frames belong to.
 
-An image then trains every block whose expanded points cover at least
-`--visibility` of it, and the block whose own points cover most of it. A
-block's expanded points are its own plus every point within `--expansion` of
-its extent past them, so images looking across its boundary train it too. Writes `<method>.json`, the points
+An image then trains every block whose points cover at least `--visibility` of
+it, and the block covering most of it. Writes `<method>.json`, the points
 with their owners as `<method>_points.npz`, and `<method>.png` per method; the
 frame covisibility map as `covisibility.png`; and every method's top view side
 by side as `comparison.png`.
@@ -29,7 +27,7 @@ import os
 
 import numpy as np
 import pycolmap
-from scipy import sparse, spatial
+from scipy import sparse
 
 
 @dataclasses.dataclass
@@ -155,17 +153,6 @@ def partition_tree(positions, blocks):
     return labels_from_parts(parts, len(positions))
 
 
-def expanded(positions, indices, expansion):
-    """`indices` plus every point within `expansion` times their extent of them, in XY.
-
-    The extent is the longer side of the box around their middle 90%.
-    """
-    own = positions[indices, :2]
-    low, high = np.percentile(own, [5, 95], axis=0)
-    distance, _ = spatial.cKDTree(own).query(positions[:, :2], workers=-1)
-    return np.flatnonzero(distance <= expansion * np.max(high - low))
-
-
 def partition_tree_by_images(positions, coverage, max_images, visibility, minimum_points=1000):
     """Split the leaf training the most images at its median until all train at most `max_images`.
 
@@ -274,13 +261,12 @@ def block_coverage(point_owners, coverage, blocks):
     return np.stack([coverage(np.flatnonzero(point_owners == block)) for block in range(blocks)], axis=1)
 
 
-def image_membership(coverages, expanded_coverages, visibility):
-    """Images train every block whose expanded points cover `visibility` of them,
-    and the one whose own points cover most.
+def image_membership(coverages, visibility):
+    """Images train every block covering `visibility` of them, and the one covering most.
 
     An image no block's points reach, such as an upward face of sky, trains none.
     """
-    membership = expanded_coverages >= visibility
+    membership = coverages >= visibility
     sees_any = coverages.max(axis=1) > 0
     membership[np.flatnonzero(sees_any), coverages[sees_any].argmax(axis=1)] = True
     return membership
@@ -433,13 +419,12 @@ def plot_comparison(path, centers, points, results):
     pyplot.close(figure)
 
 
-def point_owners_for(method, model, shared, expanded_coverage, arguments):
+def point_owners_for(method, model, shared, coverage, arguments):
     blocks = arguments.blocks
     if method == "grid":
         return partition_grid(model.points, *grid_shape(model.points, blocks))
     if method == "tree" and arguments.max_images:
-        return partition_tree_by_images(
-            model.points, expanded_coverage, arguments.max_images, arguments.visibility)
+        return partition_tree_by_images(model.points, coverage, arguments.max_images, arguments.visibility)
     if method == "tree":
         return partition_tree(model.points, blocks)
     return owners_by_vote(partition_graph(shared, blocks), model.incidence)
@@ -455,9 +440,7 @@ def main():
                         help="tree only: split until every block trains at most this many images; "
                              "replaces --blocks.")
     parser.add_argument("--visibility", type=float, default=0.1,
-                        help="Share of an image a block's expanded points must cover for the image to train it.")
-    parser.add_argument("--expansion", type=float, default=0.1,
-                        help="How far a block's expanded points reach past it, as a share of its extent.")
+                        help="Share of an image a block's points must cover for the image to train it.")
     parser.add_argument("--minimum-shared", type=int, default=500,
                         help="Shared points for an edge to appear in covisibility.png.")
     arguments = parser.parse_args()
@@ -469,10 +452,6 @@ def main():
     frames = len(model.frame_centers)
     shared = covisibility(model.incidence)
     coverage = ImageCoverage(model.projections, model.image_sizes, model.points)
-
-    def expanded_coverage(indices):
-        return coverage(expanded(model.points, indices, arguments.expansion))
-
     logging.info("%d images in %d frames, %d points, %d covisible frame pairs",
                  len(model.image_names), frames, len(model.points), int(np.count_nonzero(shared) / 2))
     os.makedirs(arguments.output_dir, exist_ok=True)
@@ -482,11 +461,9 @@ def main():
     methods = ["grid", "tree", "graph"] if arguments.method == "all" else [arguments.method]
     results = {}
     for method in methods:
-        point_owners = point_owners_for(method, model, shared, expanded_coverage, arguments)
-        blocks = point_owners.max() + 1
-        coverages = block_coverage(point_owners, coverage, blocks)
-        membership = image_membership(
-            coverages, block_coverage(point_owners, expanded_coverage, blocks), arguments.visibility)
+        point_owners = point_owners_for(method, model, shared, coverage, arguments)
+        coverages = block_coverage(point_owners, coverage, point_owners.max() + 1)
+        membership = image_membership(coverages, arguments.visibility)
         frame_labels = per_frame(coverages, model.image_frames, frames).argmax(axis=1)
         frame_membership = per_frame(membership, model.image_frames, frames)
         metrics = evaluate(point_owners, frame_labels, membership, shared)

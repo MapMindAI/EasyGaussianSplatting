@@ -91,13 +91,9 @@ Every method gives each point an owning block:
   covisibility graph, edges weighted by shared points; each point goes to the
   block most of its observing frames belong to.
 
-**Image assignment.** An image trains every block whose expanded points cover
-at least `--visibility` (default 0.1) of it, and the block whose own points
-cover most of it (its main block); an image no point reaches trains none. A
-block's expanded points are its own plus every point within `--expansion`
-(default 0.1) of its extent past them, the extent being the longer side of the
-box around its points' middle 90% in XY. Images looking across a boundary
-therefore train both sides, and `--max-images` counts these images. Coverage is geometric: a 20k-point sample is
+**Image assignment.** An image trains every block whose points cover at least
+`--visibility` (default 0.1) of it, and the block covering most of it; an image
+no point reaches trains none. Coverage is geometric: a 20k-point sample is
 projected into every image and binned on a 32 x 32 grid, ignoring occlusion.
 SfM tracks would undercount it, since a drone image shares tracks with only
 its ~10 nearest frames, while distant orbits clearly see the same block.
@@ -115,8 +111,6 @@ blocks differ; `duplication` is blocks trained per image; `largest_over_mean_tra
 bounds the slowest block.
 
 ### Results on `data/wuxi_chongansi_complete`
-
-Measured before the expansion, on each block's own points.
 
 1,342 frames (8,052 images) from 7 drone flights, 259k points; 815k of the
 900k frame pairs share a point, since orbiting cameras all see the site center.
@@ -206,7 +200,7 @@ On `data/wixi_chongansi`, compare against run 13 of the
 ## Tests
 
 * `partition_test.py`: balanced splits, covisibility, graph bisection,
-  point ownership, image coverage, expanded points, and the image-limited tree.
+  point ownership, image coverage, and the image-limited tree.
 * `workspaces_test.py`: the held-out split, the block model, and the
   written workspace.
 * `merge_test.py`: nearest-point ownership, the frame inverse, the

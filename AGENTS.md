@@ -65,7 +65,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   └── generate_depth.py     # depth/generate_depth.py with this model instead of DA3.
 │   ├── block/                    # Block training of large scenes (doc/block_training.md).
 │   │   ├── partition.py          # Grid, tree, and covisibility-graph training blocks.
-│   │   ├── partition_test.py     # Splits, ownership, expansion, and frame assignment.
+│   │   ├── partition_test.py     # Splits, ownership, and frame assignment.
 │   │   ├── workspaces.py         # One COLMAP workspace per block.
 │   │   ├── workspaces_test.py    # The held-out split, the block model, and the links.
 │   │   ├── merge.py              # Owned Gaussians carried into the scene frame and concatenated.
