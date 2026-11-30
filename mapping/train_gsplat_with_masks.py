@@ -9,7 +9,6 @@ simple_trainer's own arguments, plus --job_parameters.
 import concurrent.futures
 import os
 import pathlib
-import pprint
 import runpy
 import sys
 
@@ -299,7 +298,7 @@ def number(value):
     """Recover the decimal the parameter file was written with.
 
     float32 widens to values like 0.000600000028, which would otherwise reach
-    the trainer's log and saved config verbatim.
+    the trainer's saved config verbatim.
     """
     return f"{value:.7g}"
 
@@ -387,9 +386,6 @@ original_cli = gsplat.distributed.cli
 
 
 def cli_with_configuration(function, configuration, verbose=False):
-    print("Training configuration:", flush=True)
-    pprint.pprint(vars(configuration), sort_dicts=False, width=100)
-    sys.stdout.flush()
     if parameters is not None and parameters.mcmc_prune_steps:
         attach_pruning(function.__globals__, parameters)
     # simple_trainer's functions and classes are only reachable once
