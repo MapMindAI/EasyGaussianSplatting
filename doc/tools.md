@@ -221,7 +221,8 @@ there is one. `--voxel-factor` (0.001) sets the voxel edge as a fraction of the
 scene scale, the largest camera distance from the cameras' mean, as gsplat
 measures it; the server and training scripts pass the parameters file's
 `depth_voxel_factor` and `depth_min_confidence`. The settings it was built
-with are kept in `depth_points.json`; changing any of them rebuilds the cloud. It takes the flags above except
+with are kept in `depth_points.json`; changing any of them rebuilds the cloud.
+`--skip-point-cloud` writes the depths only. It takes the flags above except
 `--triton-url`, and defaults `--num-threads` to 2; the threads overlap image
 reading with inference, which runs one group at a time, since a 12-view group's
 attention alone needs 4.4 GB of GPU memory. The session's memory arena returns
@@ -360,9 +361,6 @@ metrics are optimistic:
 mapping/benchmark/evaluate_sweep.sh data/panorama/grid_sweep 8
 mapping/benchmark/evaluate_sweep.sh data/panorama 8
 ```
-
-An optional third argument names the workspace for runs nested deeper than
-its child, such as the blocks of `scripts/gsplat_train_blocks.sh`.
 
 The [historical sweep configurations](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Parameter-Sweep)
 are documented in the wiki. To sweep on a remote GPU instead,

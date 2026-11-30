@@ -5,7 +5,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-WORKSPACE_PATH=${1:?usage: $0 <workspace> <parameters.proto.txt>}
+WORKSPACE_PATH=${1:?usage: $0 <workspace> <parameters.proto.txt> [generate_depth flags...]}
 PARAMETERS_PATH=${2:?parameters file required}
 
 if [ ! -f gsplat_server/proto/gsplat_pb2.py ]; then
@@ -25,7 +25,8 @@ if [ -n "${DEPTH_OPTIONS}" ]; then
     "${WORKSPACE_PATH}" "${WORKSPACE_PATH}/depths" \
     "${MASK_ARGUMENTS[@]}" \
     --voxel-factor "${VOXEL_FACTOR}" \
-    --min-confidence "${MIN_CONFIDENCE}"
+    --min-confidence "${MIN_CONFIDENCE}" \
+    "${@:3}"
 else
   echo "Depth disabled; skipping depth generation"
 fi

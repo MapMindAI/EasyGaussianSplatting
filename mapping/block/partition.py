@@ -156,7 +156,7 @@ def partition_tree(positions, blocks):
 
 
 def expanded(positions, indices, expansion):
-    """`indices` plus every point within `expansion` of their extent of them, in XY.
+    """`indices` plus every point within `expansion` times their extent of them, in XY.
 
     The extent is the longer side of the box around their middle 90%.
     """
@@ -483,10 +483,10 @@ def main():
     results = {}
     for method in methods:
         point_owners = point_owners_for(method, model, shared, expanded_coverage, arguments)
-        coverages = block_coverage(point_owners, coverage, point_owners.max() + 1)
+        blocks = point_owners.max() + 1
+        coverages = block_coverage(point_owners, coverage, blocks)
         membership = image_membership(
-            coverages, block_coverage(point_owners, expanded_coverage, point_owners.max() + 1),
-            arguments.visibility)
+            coverages, block_coverage(point_owners, expanded_coverage, blocks), arguments.visibility)
         frame_labels = per_frame(coverages, model.image_frames, frames).argmax(axis=1)
         frame_membership = per_frame(membership, model.image_frames, frames)
         metrics = evaluate(point_owners, frame_labels, membership, shared)

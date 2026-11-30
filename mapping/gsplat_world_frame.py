@@ -9,8 +9,14 @@ forward direction is here too, for the depth supervision that arrives in the
 COLMAP frame and has to reach the one the renderer measures in.
 """
 import math
+import os
+import pathlib
 
 import numpy as np
+
+# simple_trainer and the datasets package it imports, as gsplat ships them.
+GSPLAT_EXAMPLES_DIR = str(pathlib.Path(os.environ.get(
+    "GSPLAT_DIR", pathlib.Path(__file__).resolve().parents[1] / "third_party" / "gsplat")) / "examples")
 
 
 def _rotation_quaternion(matrix):

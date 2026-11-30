@@ -63,12 +63,15 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── example.py            # Depth and confidence maps, overlays, and a merged cloud for a few images.
 │   │   ├── example_test.py       # Pixel selection for the example's cloud.
 │   │   └── generate_depth.py     # depth/generate_depth.py with this model instead of DA3.
-│   ├── block_partition.py        # Grid, tree, and covisibility-graph training blocks.
-│   ├── block_partition_test.py   # Splits, ownership, and frame assignment.
-│   ├── block_gaussians.py        # Block seed points, and the block merge.
-│   ├── block_gaussians_test.py   # Ownership, observed points, seed thinning, and checkpoints.
-│   ├── block_stitching.py        # Overlap stitching for the merge; not implemented yet.
-│   ├── block_stitching_test.py   # The pass-through until stitching lands.
+│   ├── block/                    # Block training of large scenes (doc/block_training.md).
+│   │   ├── partition.py          # Grid, tree, and covisibility-graph training blocks.
+│   │   ├── partition_test.py     # Splits, ownership, expansion, and frame assignment.
+│   │   ├── workspaces.py         # One COLMAP workspace per block.
+│   │   ├── workspaces_test.py    # The held-out split, the block model, and the links.
+│   │   ├── merge.py              # Owned Gaussians carried into the scene frame and concatenated.
+│   │   ├── merge_test.py         # Ownership, frames, and checkpoints.
+│   │   ├── stitching.py          # Overlap stitching for the merge; not implemented yet.
+│   │   └── stitching_test.py     # The pass-through until stitching lands.
 │   ├── mapping_pipeline.py       # The four mapping stages end to end.
 │   ├── onnx_session.py           # ONNX Runtime sessions on CUDA, else the CPU.
 │   ├── file_listing.py           # Files under a directory without a request per file.

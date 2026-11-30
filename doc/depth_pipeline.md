@@ -15,7 +15,8 @@ flowchart LR
 
 `scripts/gsplat_depth.sh` runs steps 1 to 5 (`mapping/vggt_omega/generate_depth.py`)
 with the first parameters file's `depth_voxel_factor` and
-`depth_min_confidence`. Step 6 runs in `mapping/train_gsplat_with_masks.py`.
+`depth_min_confidence`; further arguments go to the script, such as
+`--skip-point-cloud` for the depths alone. Step 6 runs in `mapping/train_gsplat_with_masks.py`.
 
 ## 1. Covisibility groups
 

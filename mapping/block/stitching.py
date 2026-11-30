@@ -8,8 +8,8 @@ class OverlapStitching:
     def stitch(self, blocks, merged):
         """`merged`, the concatenated owned Gaussians, stitched across the block overlaps.
 
-        `blocks` holds, per block, its full checkpoint `splats` in the shared
-        normalized frame and the boolean mask of the Gaussians it owns.
+        `blocks` holds, per block, the splats it owns in the scene's
+        normalized frame.
         """
         logging.warning("Overlap stitching is not implemented yet; keeping the ownership crop as is")
         return merged

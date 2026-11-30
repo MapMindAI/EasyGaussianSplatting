@@ -4,11 +4,9 @@
 gsplat's COLMAP dataset only carries one mask per camera (the undistortion
 ROI), so per-image masks are attached here instead: its __getitem__ is wrapped
 to load "<data_dir>/masks/<image_name>.png" alongside each image. Takes
-simple_trainer's own arguments, plus --job_parameters, and --block to train one block
-(doc/block_training.md).
+simple_trainer's own arguments, plus --job_parameters.
 """
 import concurrent.futures
-import json
 import os
 import pathlib
 import pprint
@@ -24,9 +22,6 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 import tqdm  # noqa: E402
 from PIL import Image  # noqa: E402
-
-GSPLAT_ROOT = pathlib.Path(os.environ.get("GSPLAT_DIR", pathlib.Path(__file__).resolve().parents[1] / "third_party" / "gsplat"))
-EXAMPLES_DIR = str(GSPLAT_ROOT / "examples")
 
 
 def listed_files(dataset, folder):
@@ -165,69 +160,38 @@ def attach_depths(dataset_class, depth_filter):
 UNRENDERED_DEPTH = 1e-3
 
 
-def select_seed_points(parser_class, depth_cloud=None, maximum_points=None, image_names=None):
-    """Seed the Gaussians from the sparse SfM points plus, optionally, a depth cloud.
+def initialize_from_depth_points(parser_class, maximum_points=None):
+    """Seed the Gaussians from the sparse SfM points plus the merged depth cloud.
 
     simple_trainer's sfm init reads parser.points and parser.points_rgb.
-    `depth_cloud` maps the data directory to a cloud covering what SfM never
-    triangulated; it is in the COLMAP frame, so it goes through the
-    normalizing transform the parser solved from the sparse points. With
-    `image_names`, only the SfM points those images observe are kept. With
-    `maximum_points`, the depth points are randomly thinned so the total stays
-    within it.
+    depth_points.ply covers what SfM never triangulated; it is in the COLMAP
+    frame, so it goes through the normalizing transform the parser solved from
+    the sparse points. With `maximum_points` set, the depth points are randomly
+    thinned so the total stays within it.
     """
     original_init = parser_class.__init__
 
     def __init__(self, *args, **kwargs):
         original_init(self, *args, **kwargs)
-        sfm = np.arange(len(self.points))
-        if image_names is not None:
-            sfm = block_gaussians.observed_points(self.point_indices, image_names)
-        points, colours = np.zeros((0, 3)), np.zeros((0, 3), np.uint8)
-        path = None if depth_cloud is None else depth_cloud(self.data_dir)
-        if path is not None and os.path.exists(path):
-            points, colours = read_point_cloud(path)
-        depth = np.arange(len(points))
+        path = os.path.join(self.data_dir, POINT_CLOUD_NAME)
+        if not os.path.exists(path):
+            return
+        points, colours = read_point_cloud(path)
         if maximum_points is not None:
-            depth = block_gaussians.thinned(depth, max(maximum_points - len(sfm), 0))
+            depth_budget = max(maximum_points - len(self.points), 0)
+            if len(points) > depth_budget:
+                print(f"Randomly keeping {depth_budget} of {len(points)} depth points")
+                kept = np.random.default_rng(0).choice(len(points), depth_budget, replace=False)
+                points, colours = points[kept], colours[kept]
+        sfm_count = len(self.points)
         self.points = np.concatenate(
-            [self.points[sfm], transform_points(self.transform, points[depth])]).astype(np.float32)
-        self.points_rgb = np.concatenate([self.points_rgb[sfm], colours[depth]]).astype(np.uint8)
-        self.points_err = np.concatenate([self.points_err[sfm], np.zeros(len(depth))]).astype(np.float32)
-        print(f"Initializing from {len(sfm)} SfM points and {len(depth)} of "
-              f"{len(points)} depth points", flush=True)
+            [self.points, transform_points(self.transform, points)]).astype(np.float32)
+        self.points_rgb = np.concatenate([self.points_rgb, colours]).astype(np.uint8)
+        self.points_err = np.concatenate(
+            [self.points_err, np.zeros(len(points))]).astype(np.float32)
+        print(f"Initializing from {sfm_count} SfM points and {len(points)} depth points in {path}")
 
     parser_class.__init__ = __init__
-
-
-def scene_depth_cloud(data_dir):
-    return os.path.join(data_dir, POINT_CLOUD_NAME)
-
-
-def block_depth_cloud(path, image_names, parameters):
-    """A depth_cloud for select_seed_points: the block's own cloud at `path`.
-
-    Merged on first use from the depths of the block's images alone, with the
-    scene cloud's voxel, filter and masks, and rebuilt when those change.
-    """
-    def depth_cloud(data_dir):
-        data_dir = pathlib.Path(data_dir)
-        mask_dir = data_dir / "masks" if masking_enabled(parameters) else None
-        depth_filter = DepthFilter(min_confidence=parameters.depth_min_confidence)
-        settings = {
-            "voxel_factor": parameters.depth_voxel_factor,
-            "depth_filter": depth_filter._asdict(),
-            "mask_dir": None if mask_dir is None else str(mask_dir),
-        }
-        settings_path = pathlib.Path(path).with_suffix(".json")
-        if not (os.path.exists(path) and settings_path.exists()
-                and json.loads(settings_path.read_text()) == settings):
-            write_depth_point_cloud(data_dir, data_dir / "depths", pathlib.Path(path),
-                                    parameters.depth_voxel_factor, mask_dir, depth_filter, image_names)
-            settings_path.write_text(json.dumps(settings, indent=2))
-        return path
-
-    return depth_cloud
 
 
 def guard_depth_loss(losses_module):
@@ -277,22 +241,6 @@ def composite_over_background(rendering, color):
     rendering.rasterization = rasterization_over_background
 
 
-def restrict_to_images(dataset_class, image_names):
-    """Keep only a block's images in both splits.
-
-    The split is still taken over the full model's indices, so every block
-    holds out the same images.
-    """
-    original_init = dataset_class.__init__
-
-    def __init__(self, *args, **kwargs):
-        original_init(self, *args, **kwargs)
-        self.indices = np.array([index for index in self.indices
-                                 if self.parser.image_names[index] in image_names], dtype=int)
-
-    dataset_class.__init__ = __init__
-
-
 def save_scene_transform(trainer, result_dir):
     """Save the parser's COLMAP-to-normalized similarity, which the block merge reads."""
     original_create = trainer["create_splats_with_optimizers"]
@@ -304,17 +252,9 @@ def save_scene_transform(trainer, result_dir):
     trainer["create_splats_with_optimizers"] = create_splats_with_optimizers
 
 
-def take_option(name):
-    """Remove `name` and its value from the command line, returning the value."""
-    if name not in sys.argv:
-        return None
-    index = sys.argv.index(name)
-    value = sys.argv[index + 1]
-    del sys.argv[index:index + 2]
-    return value
+from mapping.gsplat_world_frame import GSPLAT_EXAMPLES_DIR  # noqa: E402
 
-
-sys.path.insert(0, EXAMPLES_DIR)
+sys.path.insert(0, GSPLAT_EXAMPLES_DIR)
 import gsplat  # noqa: E402
 import gsplat.distributed  # noqa: E402
 import gsplat.losses  # noqa: E402
@@ -323,7 +263,6 @@ import gsplat.strategy  # noqa: E402
 from datasets.colmap import Dataset, Parser  # noqa: E402
 from datasets.normalize import transform_points  # noqa: E402
 from gsplat_server.parameters import load_parameters, masking_enabled  # noqa: E402
-from mapping import block_gaussians  # noqa: E402
 from mapping.depth.depth_maps import (  # noqa: E402
     DEPTH_SUFFIX,
     DepthFilter,
@@ -331,11 +270,7 @@ from mapping.depth.depth_maps import (  # noqa: E402
     load_depth_map,
     supervised_depth,
 )
-from mapping.depth.point_cloud import (  # noqa: E402
-    POINT_CLOUD_NAME,
-    read_point_cloud,
-    write_depth_point_cloud,
-)
+from mapping.depth.point_cloud import POINT_CLOUD_NAME, read_point_cloud  # noqa: E402
 from mapping.depth_loss_schedule import schedule_depth_loss  # noqa: E402
 from mapping.file_listing import files_under  # noqa: E402
 from mapping.gsplat_per_image_metrics import record_per_image_metrics  # noqa: E402
@@ -451,9 +386,6 @@ def load_job_parameters():
 original_cli = gsplat.distributed.cli
 
 
-block = None
-
-
 def cli_with_configuration(function, configuration, verbose=False):
     print("Training configuration:", flush=True)
     pprint.pprint(vars(configuration), sort_dicts=False, width=100)
@@ -463,22 +395,12 @@ def cli_with_configuration(function, configuration, verbose=False):
     # simple_trainer's functions and classes are only reachable once
     # runpy has defined them, through the globals of its main.
     record_per_image_metrics(function.__globals__["Runner"])
-    if block is not None:
-        save_scene_transform(function.__globals__, configuration.result_dir)
+    save_scene_transform(function.__globals__, configuration.result_dir)
     return original_cli(function, configuration, verbose=verbose)
 
 
 gsplat.distributed.cli = cli_with_configuration
-# --block <manifest.json>:<name> trains one block of block_partition.py's manifest.
-block_option = take_option("--block")
 parameters = load_job_parameters()
-if block_option is not None:
-    assert parameters is not None and parameters.strategy == gsplat_pb2.STRATEGY_MCMC, \
-        "block training needs STRATEGY_MCMC"
-    manifest_path, block_name = block_option.rsplit(":", 1)
-    block, _, _, _ = block_gaussians.load_block(manifest_path, block_name)
-    restrict_to_images(Dataset, set(block["training_images"]))
-    block_cloud_path = os.path.join(os.path.dirname(manifest_path), f"{block_name}_{POINT_CLOUD_NAME}")
 strategy_classes = [gsplat.strategy.DefaultStrategy, gsplat.strategy.MCMCStrategy]
 if parameters is not None and parameters.stop_regularization_after_refinement:
     stop_regularization_after_refinement(gsplat.losses, strategy_classes, parameters.refine_stop_iter)
@@ -499,17 +421,12 @@ if training and depth_loss_enabled(parameters):
         schedule_depth_loss(
             gsplat.losses, [gsplat.strategy.DefaultStrategy, gsplat.strategy.MCMCStrategy],
             parameters.depth_lambda_begin, parameters.depth_lambda_final, parameters.refine_stop_iter)
-if training and (parameters.run_depth or block is not None):
+if training and parameters.run_depth:
     # MCMC never grows past cap_max, so leave it room to relocate and add.
     maximum_points = (
         int(0.8 * parameters.cap_max) if parameters.strategy == gsplat_pb2.STRATEGY_MCMC else None
     )
-    image_names = None if block is None else set(block["training_images"])
-    depth_cloud = None
-    if parameters.run_depth:
-        depth_cloud = (scene_depth_cloud if block is None
-                       else block_depth_cloud(block_cloud_path, image_names, parameters))
-    select_seed_points(Parser, depth_cloud, maximum_points, image_names)
+    initialize_from_depth_points(Parser, maximum_points)
 capture_scene_transform(Parser)
 export_in_colmap_frame(gsplat)
-runpy.run_path(os.path.join(EXAMPLES_DIR, "simple_trainer.py"), run_name="__main__")
+runpy.run_path(os.path.join(GSPLAT_EXAMPLES_DIR, "simple_trainer.py"), run_name="__main__")

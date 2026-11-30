@@ -242,12 +242,10 @@ def prefetched(function, items, num_threads):
             yield pending.popleft().result()
 
 
-def write_depth_point_cloud(model_dir, depth_dir, output_path, voxel_factor, mask_dir, depth_filter,
-                            image_names=None):
+def write_depth_point_cloud(model_dir, depth_dir, output_path, voxel_factor, mask_dir, depth_filter):
     """Merge every depth file under `depth_dir` for the COLMAP model in
     `model_dir` into `output_path`, keeping what `depth_filter` and the masks
-    in `mask_dir` (which may be None) keep; returns the point count. With
-    `image_names`, only those images' depths are merged."""
+    in `mask_dir` (which may be None) keep; returns the point count."""
     import cv2
     import pycolmap
     from tqdm import tqdm
@@ -278,7 +276,6 @@ def write_depth_point_cloud(model_dir, depth_dir, output_path, voxel_factor, mas
     with_depth = [
         image for image in reconstruction.images.values()
         if depth_path(depth_dir, image.name) in written
-        and (image_names is None or image.name in image_names)
     ]
     training_mask = training_masks(mask_dir)
 

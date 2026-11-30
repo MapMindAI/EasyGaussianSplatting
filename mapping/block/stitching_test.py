@@ -1,6 +1,6 @@
 import logging
 
-from mapping.block_stitching import OverlapStitching
+from mapping.block.stitching import OverlapStitching
 
 
 def test_stitch_passes_the_merge_through_with_a_warning(caplog):

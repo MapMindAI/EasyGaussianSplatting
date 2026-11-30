@@ -16,15 +16,13 @@ from gsplat_server.parameters import load_parameters
 
 directory = Path(sys.argv[1])
 parameters = load_parameters(sys.argv[2])
-mask_people = parameters.mask_people
-mask_sky = parameters.mask_sky
-if mask_people or mask_sky:
+if parameters.mask_people or parameters.mask_sky:
     from mapping.triton.segment_people import main
 
     main([
         str(directory / "images"), str(directory / "masks"),
-        "--mask-people" if mask_people else "--no-mask-people",
-        "--mask-sky" if mask_sky else "--no-mask-sky",
+        "--mask-people" if parameters.mask_people else "--no-mask-people",
+        "--mask-sky" if parameters.mask_sky else "--no-mask-sky",
     ])
 else:
     print("People and sky masking disabled; skipping segmentation")

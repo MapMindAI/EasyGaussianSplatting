@@ -65,7 +65,8 @@ docker run -it --rm --gpus all --shm-size=8g \
 Inside the container, `scripts/gsplat_train.sh <workspace> [parameters] [result_dir]`
 runs segmentation according to `mask_people` and `mask_sky`, then trains into
 `<workspace>/gsplat_output_<YYYYmmdd_HHMMSS>` by default, and saves the resolved
-parameters, defaults included, as `cfg.proto.txt` there. Existing
+parameters, defaults included, as `cfg.proto.txt` there, and gsplat's
+COLMAP-to-normalized similarity as `scene_transform.npy`. Existing
 masks are reused. Both masks are inferred locally.
 Pass the script in place of the `bash -lc '...'` block. If the final PLY is
 2 GiB or larger, or holds over 15M Gaussians, it also bisects it along the
@@ -142,4 +143,5 @@ plus any `<workspace>/depth_points.ply` (thinned to keep the total within
 0.8 × `cap_max` under MCMC), and with a positive `depth_lambda_begin` uses any
 existing `<workspace>/depths/*.npz` files for depth supervision. It logs generated-depth
 minus sparse-COLMAP-depth statistics for samples within two pixels of each
-sparse point. A `--ckpt` evaluation skips the depth seed and depth files.
+sparse point. A `--ckpt` evaluation skips the depth seed and depth files, and
+`gsplat_train.sh` skips the depth stage for it.
