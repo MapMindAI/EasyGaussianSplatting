@@ -77,7 +77,11 @@ The final model and PLY files are written under
 `<workspace>/gsplat_output/`. `--shm-size=8g` is required for the data-loader
 workers; a smaller allocation can cause a bus error.
 The named Torch-cache volume preserves downloaded model weights between runs.
-The resolved training configuration is printed before training starts.
+
+To train every workspace (a subfolder holding `sparse/0`) under a folder in
+turn, run `scripts/gsplat_train_workspaces.sh <folder> [--parameters parameters.proto.txt] [--run-name gsplat_output]`.
+Each trains into `<workspace>/<run name>`; one with a checkpoint there is
+skipped, so running again resumes, and a failure doesn't stop the rest.
 
 Use `easygaussiansplatting:dev` in place of the published image when you built
 the image locally.

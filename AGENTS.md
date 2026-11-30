@@ -103,7 +103,8 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── gsplat_env.sh             # Container: activate the gsplat conda env.
 │   ├── gsplat_depth.sh           # Container: VGGT-Omega depths when run_depth is set.
 │   ├── gsplat_train.sh           # Container: train a splat from a workspace.
-│   └── gsplat_train_blocks.sh    # Container: partition, blocks, merge.
+│   ├── gsplat_train_blocks.sh    # Container: partition, blocks, merge.
+│   └── gsplat_train_workspaces.sh # Container: gsplat_train.sh on every workspace under a folder.
 ├── third_party/
 │   ├── gsplat/                   # gsplat submodule the training stage uses.
 │   ├── colmap/                   # COLMAP source the Jetson image builds from.
