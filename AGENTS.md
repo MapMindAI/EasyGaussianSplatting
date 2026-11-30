@@ -70,8 +70,8 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── workspaces_test.py    # The held-out split, the block model, and the links.
 │   │   ├── merge.py              # Owned Gaussians carried into the scene frame and concatenated.
 │   │   ├── merge_test.py         # Ownership, frames, and checkpoints.
-│   │   ├── stitching.py          # Overlap stitching for the merge; not implemented yet.
-│   │   └── stitching_test.py     # The pass-through until stitching lands.
+│   │   ├── stitching.py          # Merge selection: block cores, and the Gaussians competing near boundaries.
+│   │   └── stitching_test.py     # Cores, overlaps, depth layers, crossing surfaces, and corners.
 │   ├── mapping_pipeline.py       # The four mapping stages end to end.
 │   ├── onnx_session.py           # ONNX Runtime sessions on CUDA, else the CPU.
 │   ├── file_listing.py           # Files under a directory without a request per file.

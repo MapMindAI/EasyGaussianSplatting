@@ -18,8 +18,8 @@ blocks from a global coarse model.
 2. **Blocks:** write one workspace per block, with its images' poses and the
    SfM points they observe, and train each with `gsplat_train.sh` like any
    workspace, one at a time.
-3. **Merge:** crop each block to the Gaussians it owns, concatenate, and
-   stitch the overlaps (`mapping/block/stitching.py`, not implemented yet).
+3. **Merge:** keep each block's core, resolve the Gaussians near the block
+   boundaries (`mapping/block/stitching.py`), and concatenate.
 
 ```bash
 docker run --rm --gpus all -v "$PWD":/workspace -w /workspace ghcr.io/mapmindai/gaussiansplatting:latest \
@@ -37,9 +37,8 @@ Before partitioning, the script generates masks enabled by `mask_people` or
 its own cloud), reusing existing ones. Segmentation or depth errors stop the run before
 partitioning or training.
 
-Next steps: StitchGS's overlap stitching (SIS) in `OverlapStitching`, and
-global appearance refinement with frozen geometry (GCR). Block checkpoints
-keep every Gaussian they trained for SIS. LoD is out of scope.
+Next step: global appearance refinement with frozen geometry (GCR). LoD is
+out of scope.
 
 ```mermaid
 flowchart LR
@@ -50,7 +49,7 @@ flowchart LR
     BWS --> TRAIN["gsplat_train.sh per block<br/>its own depth_points.ply"]
     TRAIN --> BLOCKS["block_NN ckpt + PLY"]
     BLOCKS --> MERGE["merge.py<br/>crop to owner, into the scene frame,<br/>concatenate"]
-    MERGE --> STITCH["OverlapStitching<br/>(not implemented: passes through)"]
+    MERGE --> STITCH["OverlapStitching<br/>keep cores, resolve boundary bands"]
     STITCH --> OUT["merged ckpt + PLY"]
 ```
 
@@ -172,15 +171,41 @@ points as in any run, and evaluates the block on its own held-out images.
 ## Stage 3: merge (`mapping/block/merge.py`)
 
 `python3 -m mapping.block.merge <workspace> <manifest> <blocks_dir> <output_dir>`
-keeps each block's Gaussians it owns: those whose nearest SfM point in XY is
-its own. It carries them into the scene's normalized frame and concatenates the
-checkpoints' `splats` into `merged/ckpts/ckpt_<step>_rank0.pt`, named like a
-training run's, and `merged/ply/point_cloud_merged.ply` in the COLMAP frame.
-`merged/ply/` also holds each block's own Gaussians as `block_NN.ply`.
+keeps the Gaussians `OverlapStitching` (`mapping/block/stitching.py`) selects
+from each block, carries them into the scene's normalized frame, and
+concatenates the checkpoints' `splats` into `merged/ckpts/ckpt_<step>_rank0.pt`,
+named like a training run's, and `merged/ply/point_cloud_merged.ply` in the
+COLMAP frame. `merged/ply/` also holds each block's kept Gaussians as
+`block_NN.ply`.
 
-The concatenation then goes through `OverlapStitching.stitch` with every
-block's full checkpoint and ownership mask. Until SIS lands it logs a warning
-and returns the concatenation unchanged.
+A hard ownership crop leaves seams, holes where the blocks disagree, and
+duplicates from Gaussians spanning a boundary. The stitcher instead places each
+Gaussian, in the COLMAP frame, by its **margin**: half the gap between its XY
+distances to the nearest SfM point of another block and of its own, a lower
+bound on its distance to the boundary, negative past it.
+
+* **Band.** Half-width `--band-fraction` (default 0.05) of the median block
+  extent, the longer side of the box around a block's points' middle 90%.
+* **Core:** margin at least the band width; kept unchanged.
+* **Dropped:** margin at most minus the band width.
+* **Candidates:** the rest, from all blocks in one pool, so corners where
+  three or more blocks meet need no special case. Score: opacity × depth into
+  its own block × 1 / (1 + scale / median candidate scale). A heuristic, not
+  an accuracy measure.
+* **Overlap.** Two candidates of different blocks overlap when their centers
+  lie within Mahalanobis distance 1.5 under their summed covariance and, if
+  both are flat, their normals are within 30°. Thin covariances keep distinct
+  depth layers apart, and the normals keep crossing surfaces apart; Gaussians
+  of one block never compete.
+* **Selection.** In descending score order, a candidate is kept unless it
+  overlaps an already kept one. Kept Gaussians are written once and unchanged;
+  nothing is averaged. A candidate with no overlap fills the gap it covers.
+
+The merge carries every block into the COLMAP frame first, since each has its
+own normalized one, and holds them all at once. Pairs are found with a KD-tree,
+its radius capped at the band width, so a Gaussian larger than the band is
+matched only near its center; the search and the overlap test run in chunks
+of a million.
 
 `gsplat_train_blocks.sh` then runs the trainer with `--ckpt` on the merged
 checkpoint and the block parameters: it writes the scene's test-split metrics,
@@ -203,8 +228,10 @@ On `data/wixi_chongansi`, compare against run 13 of the
   point ownership, image coverage, and the image-limited tree.
 * `workspaces_test.py`: the held-out split, the block model, and the
   written workspace.
-* `merge_test.py`: nearest-point ownership, the frame inverse, the
-  manifest, carrying Gaussians between frames, and checkpoint lookup.
+* `merge_test.py`: the frame inverse, the manifest, carrying Gaussians
+  between frames, and checkpoint lookup.
+* `stitching_test.py`: cores, overlapping and lone band Gaussians, depth
+  layers, crossing surfaces, a three-block corner, and the greedy selection.
 * Training and the merge need a GPU and are untested.
 
 ## Risks
@@ -212,6 +239,7 @@ On `data/wixi_chongansi`, compare against run 13 of the
 * **Seed beyond the block.** Its images also see distant content, which seeds
   Gaussians outside its ownership; they are cropped at merge, but cost budget.
 * **Seams and appearance jumps** between blocks trained on different image
-  subsets. Overlap stitching and GCR address these in the next step.
+  subsets. Stitching resolves geometry only; colors still differ across a
+  boundary until GCR.
 * **MCMC relocation** can move Gaussians outside the block. They are dropped
   at merge, which wastes budget but does not corrupt the result.
