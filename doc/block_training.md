@@ -23,7 +23,7 @@ blocks from a global coarse model.
 
 ```bash
 docker run --rm --gpus all -v "$PWD":/workspace -w /workspace ghcr.io/mapmindai/gaussiansplatting:latest \
-  bash -lc 'scripts/gsplat_train_blocks.sh <workspace> [--max-images 4000] [--parameters block.proto.txt] [--output-dir DIR] [--evaluate-every 8]'
+  bash -lc 'scripts/gsplat_train_blocks.sh <workspace> [--max-images 4000] [--parameters block.proto.txt] [--output-dir DIR] [--evaluate-every 8] [--skip-evaluation]'
 ```
 
 Every option keeps its default when left out; for example
@@ -204,6 +204,7 @@ Last, `mapping/benchmark/evaluate_sweep.sh` evaluates every block, on its own
 workspace, and the merged model, on the scene, at `--evaluate-every` (default 8)
 into `<run>/renders_test_every_<N>/`, with per-image metrics. Most of those
 images were trained on, so these scores run higher than the held-out ones.
+`--skip-evaluation` skips this step.
 
 ## Evaluation
 
