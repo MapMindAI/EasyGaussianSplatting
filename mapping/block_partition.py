@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Partition a sparse model into training blocks.
 
-Every method gives each SfM point an owning block, standing in for the coarse
-Gaussians a block keeps at merge:
+Every method gives each SfM point an owning block, which decides the seed
+points a block trains from and the Gaussians it keeps at merge:
 
 * grid: rows x columns over the points' XY, split at count quantiles.
 * tree: recursive median splits along the wider horizontal axis, as

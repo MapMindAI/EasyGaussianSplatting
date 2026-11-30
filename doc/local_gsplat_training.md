@@ -126,8 +126,8 @@ Deletion preserves Adam and scene state. Each event logs a line when scoring
 starts, then its counts, `cap_max`, and duration to the log and `pruning.jsonl`.
 Saves on a pruning iteration precede its optimizer/pruning updates; later saves
 contain the reduced population. Supports one GPU, full COLMAP images, and standard
-pinhole rasterization; frozen block context, `with_ut`, and `with_eval3d` are
-unsupported. Final model size does not establish peak training memory.
+pinhole rasterization; `with_ut` and `with_eval3d` are unsupported. Final model
+size does not establish peak training memory.
 PPISP phases that freeze Gaussians skip pruning callbacks.
 
 ## Image and supervision settings

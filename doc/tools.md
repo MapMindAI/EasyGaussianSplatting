@@ -99,8 +99,8 @@ docker run --rm --gpus all -v $(pwd):/workspace -w /workspace \
 
 `scripts/run_pipeline.sh` and `scripts/gsplat_train.sh` read `mask_people` and
 `mask_sky` from their parameters file through `scripts/gsplat_segment.sh`.
-`scripts/gsplat_train_blocks.sh` generates masks enabled in either its coarse
-or block parameters before partitioning.
+`scripts/gsplat_train_blocks.sh` generates masks enabled in its block
+parameters before partitioning.
 Direct invocation of `segment_people.py` enables both by default:
 `--no-mask-people` skips Mask R-CNN, and `--no-mask-sky` skips U²-Net.
 `--dilation` grows each person mask (1 pixel), and `--num-threads` sets how many

@@ -47,3 +47,14 @@ def test_latest_checkpoint_orders_steps_numerically(tmp_path):
     for name in ["ckpt_999_rank0.pt", "ckpt_29999_rank0.pt", "ckpt_29999_rank1.pt"]:
         (tmp_path / "ckpts" / name).touch()
     assert block_gaussians.latest_checkpoint(str(tmp_path)).endswith("ckpt_29999_rank0.pt")
+
+
+def test_seed_point_indices_keep_inside_sfm_and_thin_depth():
+    # Three SfM points then six depth points; the last of each lies outside.
+    inside = np.array([True, True, False, True, True, True, True, True, False])
+    # 6 - 2 SfM = 4 of the 5 inside depth points.
+    sfm, depth = block_gaussians.seed_point_indices(inside, sfm_count=3, maximum_points=6)
+    assert sfm.tolist() == [0, 1]
+    assert len(depth) == 4 and set(depth) <= {3, 4, 5, 6, 7} and np.all(np.diff(depth) > 0)
+    assert len(block_gaussians.seed_point_indices(inside, 3, maximum_points=1)[1]) == 0
+    assert block_gaussians.seed_point_indices(inside, 3)[1].tolist() == [3, 4, 5, 6, 7]

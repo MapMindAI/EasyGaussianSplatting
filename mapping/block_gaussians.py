@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Split coarse Gaussians among training blocks, and merge the trained blocks.
+"""Seed training blocks from the sparse and depth points, and merge the trained blocks.
 
-A Gaussian belongs to the block owning the SfM point nearest it in XY, from
-the `<method>_points.npz` block_partition.py writes beside its manifest. A
-block trains the coarse Gaussians in its expanded region and keeps only the
-ones it owns at merge, where the blocks are concatenated.
+A point or Gaussian belongs to the block owning the SfM point nearest it in
+XY, from the `<method>_points.npz` block_partition.py writes beside its
+manifest. A block trains its expanded region and keeps only the Gaussians it
+owns at merge, where the blocks are concatenated and then stitched across
+their overlaps by block_stitching.OverlapStitching.
 
 Usage: python3 -m mapping.block_gaussians <manifest.json> <blocks_dir> <output_dir>
 """
@@ -16,17 +17,25 @@ import re
 import numpy as np
 from scipy import spatial
 
+from mapping.block_stitching import OverlapStitching
+
 # Share of a block's extent its trainable region reaches past it on each side.
 EXPANSION = 0.1
 
 
-def load_block(manifest_path, name):
-    """The block's manifest entry and index, and every SfM point with its owner."""
+def load_manifest(manifest_path):
+    """The manifest, and every SfM point with its owning block."""
     with open(manifest_path) as file:
         manifest = json.load(file)
-    index = [block["name"] for block in manifest["blocks"]].index(name)
     owned = np.load(os.path.join(os.path.dirname(manifest_path), manifest["points"]))
-    return manifest["blocks"][index], index, owned["points"], owned["owners"]
+    return manifest, owned["points"], owned["owners"]
+
+
+def load_block(manifest_path, name):
+    """The block's manifest entry and index, and every SfM point with its owner."""
+    manifest, points, owners = load_manifest(manifest_path)
+    index = [block["name"] for block in manifest["blocks"]].index(name)
+    return manifest["blocks"][index], index, points, owners
 
 
 def to_colmap(transform, means):
@@ -36,7 +45,7 @@ def to_colmap(transform, means):
 
 
 def nearest_owners(positions, points, owners):
-    _, nearest = spatial.cKDTree(points[:, :2]).query(positions[:, :2])
+    _, nearest = spatial.cKDTree(points[:, :2]).query(positions[:, :2], workers=-1)
     return owners[nearest]
 
 
@@ -44,8 +53,28 @@ def expanded_region(positions, points, owners, block):
     """Positions the block owns, or within EXPANSION of its middle-90% extent of its points."""
     own = points[owners == block, :2]
     low, high = np.percentile(own, [5, 95], axis=0)
-    distance, _ = spatial.cKDTree(own).query(positions[:, :2])
+    distance, _ = spatial.cKDTree(own).query(positions[:, :2], workers=-1)
     return (distance <= EXPANSION * np.max(high - low)) | (nearest_owners(positions, points, owners) == block)
+
+
+def thinned(indices, budget):
+    """`indices`, randomly thinned to at most `budget` and kept in order."""
+    if len(indices) <= budget:
+        return indices
+    return np.sort(np.random.default_rng(0).choice(indices, budget, replace=False))
+
+
+def seed_point_indices(inside, sfm_count, maximum_points=None):
+    """Seed SfM and depth point indices inside a region, of points ordered SfM then depth.
+
+    Keeps every SfM point inside; with `maximum_points`, thins the depth points
+    so the total stays within it.
+    """
+    sfm = np.flatnonzero(inside[:sfm_count])
+    depth = sfm_count + np.flatnonzero(inside[sfm_count:])
+    if maximum_points is not None:
+        depth = thinned(depth, max(maximum_points - len(sfm), 0))
+    return sfm, depth
 
 
 def latest_checkpoint(result_dir):
@@ -77,47 +106,46 @@ def export_ply(path, splats, transform):
     )
 
 
-def owned_splats(splats, transform, points, owners, block):
-    """The checkpoint tensors of the Gaussians `block` owns."""
+def owned(splats, transform, points, owners, block):
+    """Mask of the checkpoint Gaussians `block` owns."""
+    return nearest_owners(to_colmap(transform, splats["means"].numpy()), points, owners) == block
+
+
+def masked(splats, mask):
     import torch
 
-    keep = nearest_owners(to_colmap(transform, splats["means"].numpy()), points, owners) == block
-    return {key: value[torch.from_numpy(keep)] for key, value in splats.items()}
+    mask = torch.from_numpy(mask)
+    return {key: value[mask] for key, value in splats.items()}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("manifest", help="block_partition.py's <method>.json")
-    parser.add_argument("coarse_checkpoint", help="The coarse run's checkpoint, split by block for reference.")
     parser.add_argument("blocks_dir", help="One trained result directory per block, by name.")
     parser.add_argument("output_dir")
     arguments = parser.parse_args()
 
     import torch
 
-    with open(arguments.manifest) as file:
-        names = [block["name"] for block in json.load(file)["blocks"]]
+    manifest, points, owners = load_manifest(arguments.manifest)
+    names = [block["name"] for block in manifest["blocks"]]
     ply_dir = os.path.join(arguments.output_dir, "ply")
     os.makedirs(os.path.join(arguments.output_dir, "ckpts"), exist_ok=True)
     os.makedirs(ply_dir, exist_ok=True)
-    coarse = torch.load(arguments.coarse_checkpoint, map_location="cpu", weights_only=True)["splats"]
-    merged, step = {}, 0
+    blocks, step = [], 0
     for index, name in enumerate(names):
-        _, _, points, owners = load_block(arguments.manifest, name)
         result_dir = os.path.join(arguments.blocks_dir, name)
         checkpoint = torch.load(latest_checkpoint(result_dir), map_location="cpu", weights_only=True)
         # Every run reads the full sparse model, so all share this transform.
         transform = np.load(os.path.join(result_dir, "scene_transform.npy"))
-        kept = owned_splats(checkpoint["splats"], transform, points, owners, index)
-        coarse_kept = owned_splats(coarse, transform, points, owners, index)
-        print(f"{name}: keeps {len(kept['means'])} of {len(checkpoint['splats']['means'])} Gaussians; "
-              f"coarse {len(coarse_kept['means'])}", flush=True)
-        export_ply(os.path.join(ply_dir, f"{name}.ply"), kept, transform)
-        export_ply(os.path.join(ply_dir, f"coarse_{name}.ply"), coarse_kept, transform)
-        for key, value in kept.items():
-            merged.setdefault(key, []).append(value)
+        mask = owned(checkpoint["splats"], transform, points, owners, index)
+        blocks.append((checkpoint["splats"], mask))
+        print(f"{name}: owns {int(mask.sum())} of {len(mask)} Gaussians", flush=True)
+        export_ply(os.path.join(ply_dir, f"{name}.ply"), masked(checkpoint["splats"], mask), transform)
         step = max(step, checkpoint["step"])
-    merged = {key: torch.cat(values) for key, values in merged.items()}
+    merged = {key: torch.cat([splats[key][torch.from_numpy(mask)] for splats, mask in blocks])
+              for key in blocks[0][0]}
+    merged = OverlapStitching().stitch(blocks, merged)
 
     torch.save({"step": step, "splats": merged}, os.path.join(arguments.output_dir, "ckpts", "ckpt_merged.pt"))
     export_ply(os.path.join(ply_dir, "point_cloud_merged.ply"), merged, transform)

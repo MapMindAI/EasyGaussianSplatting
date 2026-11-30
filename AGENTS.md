@@ -65,8 +65,10 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   └── generate_depth.py     # depth/generate_depth.py with this model instead of DA3.
 │   ├── block_partition.py        # Grid, tree, and covisibility-graph training blocks.
 │   ├── block_partition_test.py   # Splits, ownership, and frame assignment.
-│   ├── block_gaussians.py        # Coarse Gaussians per block, and the block merge.
-│   ├── block_gaussians_test.py   # Ownership, expanded regions, and checkpoints.
+│   ├── block_gaussians.py        # Block seed points, and the block merge.
+│   ├── block_gaussians_test.py   # Ownership, expanded regions, seed thinning, and checkpoints.
+│   ├── block_stitching.py        # Overlap stitching for the merge; not implemented yet.
+│   ├── block_stitching_test.py   # The pass-through until stitching lands.
 │   ├── mapping_pipeline.py       # The four mapping stages end to end.
 │   ├── onnx_session.py           # ONNX Runtime sessions on CUDA, else the CPU.
 │   ├── file_listing.py           # Files under a directory without a request per file.
@@ -98,7 +100,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── gsplat_env.sh             # Container: activate the gsplat conda env.
 │   ├── gsplat_depth.sh           # Container: VGGT-Omega depths when run_depth is set.
 │   ├── gsplat_train.sh           # Container: train a splat from a workspace.
-│   └── gsplat_train_blocks.sh    # Container: partition, coarse, blocks, merge.
+│   └── gsplat_train_blocks.sh    # Container: partition, blocks, merge.
 ├── third_party/
 │   ├── gsplat/                   # gsplat submodule the training stage uses.
 │   ├── colmap/                   # COLMAP source the Jetson image builds from.

@@ -6,48 +6,48 @@ Status: implemented, not yet run end to end. Background: the
 A single gsplat run holds every Gaussian, its gradient, and two Adam moments on
 the GPU, about 1 KB per Gaussian at SH degree 3. The 10M cap in
 `gsplat_train_drone.proto.txt` therefore needs about 10 GB before rasterization
-buffers. Block training bounds the peak at one block, following CityGaussian
-for the training and keeping StitchGS's overlap candidates for a later merge.
+buffers. Block training bounds the peak at one block.
+
+Each block trains independently from its own SfM and depth points, which
+scored substantially better than fine-tuning blocks from a global coarse model.
 
 ## Scope
 
-1. **Coarse:** train the full scene once at reduced resolution and Gaussian count.
-2. **Blocks:** partition the coarse model, then fine-tune each block on its own,
-   one process at a time.
-3. **Merge:** crop each block to the Gaussians it owns and concatenate (CityGaussian).
+1. **Partition:** split the sparse model into blocks and assign images to them.
+2. **Blocks:** train each block on its own from the SfM and depth points in its
+   expanded region, one process at a time.
+3. **Merge:** crop each block to the Gaussians it owns, concatenate, and
+   stitch the overlaps (`mapping/block_stitching.py`, not implemented yet).
 
 ```bash
 docker run --rm --gpus all -v "$PWD":/workspace -w /workspace ghcr.io/mapmindai/gaussiansplatting:latest \
-  bash -lc 'scripts/gsplat_train_blocks.sh <workspace> [max_images] [coarse.proto.txt] [block.proto.txt] [output_dir]'
+  bash -lc 'scripts/gsplat_train_blocks.sh <workspace> [max_images] [block.proto.txt] [output_dir]'
 ```
 
-Results go to `<workspace>/block_training_<YYYYmmdd_HHMMSS>/{partition,coarse,blocks/block_NN,merged}`.
+Results go to `<workspace>/block_training_<YYYYmmdd_HHMMSS>/{partition,blocks/block_NN,merged}`.
 A stage whose output exists is skipped, so passing an earlier run's folder as
 `output_dir` resumes it at the first unfinished block.
 
 Before partitioning, the script generates masks enabled by `mask_people` or
-`mask_sky` in either the coarse or block parameters. All training stages share
-these masks; existing masks are reused.
-It then generates VGGT-Omega depths and `depth_points.ply` when either
-parameters file sets `run_depth` (`scripts/gsplat_depth.sh`), reusing existing
-ones. Segmentation or depth errors stop the run before partitioning or training.
+`mask_sky` in the block parameters, then VGGT-Omega depths and
+`depth_points.ply` when they set `run_depth` (`scripts/gsplat_depth.sh`),
+reusing existing ones. Segmentation or depth errors stop the run before
+partitioning or training.
 
-Next step, not in this design: StitchGS's overlap stitching (SIS) and global
-appearance refinement with frozen geometry (GCR). Stage 2 keeps every block's
-expanded-region Gaussians so SIS can replace the stage-3 crop. LoD is out of
-scope.
+Next steps: StitchGS's overlap stitching (SIS) in `OverlapStitching`, and
+global appearance refinement with frozen geometry (GCR). Block checkpoints
+keep their expanded-region Gaussians for SIS. LoD is out of scope.
 
 ```mermaid
 flowchart LR
-    WS["Workspace<br/>images, sparse/0, masks, depths"] --> COARSE["Coarse training<br/>whole scene, 10M Gaussians"]
-    COARSE --> CKPT["coarse ckpt"]
-    WS --> PART["block_partition.py<br/>tree, max images per block"]
+    WS["Workspace<br/>images, sparse/0, masks, depths"] --> PART["block_partition.py<br/>tree, max images per block"]
     PART --> MANIFEST["partition/tree.json<br/>+ tree_points.npz"]
-    MANIFEST --> TRAIN["Block training<br/>one block per process"]
-    CKPT --> TRAIN
+    MANIFEST --> TRAIN["Block training<br/>one block per process,<br/>seeded from its SfM + depth points"]
+    WS --> TRAIN
     TRAIN --> BLOCKS["block_NN ckpt + PLY"]
     BLOCKS --> MERGE["block_gaussians.py<br/>crop to owner, concatenate"]
-    MERGE --> OUT["merged ckpt + PLY"]
+    MERGE --> STITCH["OverlapStitching<br/>(not implemented: passes through)"]
+    STITCH --> OUT["merged ckpt + PLY"]
 ```
 
 ## Coordinate frames
@@ -57,33 +57,17 @@ columns over an XY grid with unbounded Z.
 
 gsplat's parser normalizes the world by a similarity computed from the whole
 COLMAP model (`mapping/gsplat_world_frame.py`). Every block is trained with the
-**full** sparse model as its parser input and only restricts which images it
-samples, so the coarse run, every block, and the merge share one normalized
+**full** sparse model as its parser input and only restricts its seed points
+and the images it samples, so every block and the merge share one normalized
 frame. Checkpoints can then be cropped and concatenated without any transform,
 and the merged checkpoint evaluates with `simple_trainer --ckpt` unchanged.
 Ownership is decided in the COLMAP frame, where Z is up: each block run saves
 the parser's COLMAP-to-normalized similarity as `scene_transform.npy`.
 
-## Stage 1: coarse model
-
-The existing trainer with `gsplat_server/config/gsplat_train_coarse.proto.txt`,
-the drone settings (10M Gaussians, 50,000 iterations at full resolution) except
-`refine_stop_iter` 25,000 and `opacity_reg_weight` and `scale_reg_weight` 0.005. Peak memory is 12.3 GB.
-
-Both stage configurations are the settings logged by run
-`block_training_20261111_092451`
-([Block Training Tests](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Development---Block-Training-Tests)):
-17.7 GB peak and 5.4 h of training; each block scores 0.5–0.7 dB PSNR above
-6M Gaussians at 30,000 steps.
-
-`test_every` must match the block configuration, so held-out images stay held
-out throughout.
-
 ## Stage 2a: partition (`mapping/block_partition.py`)
 
-Implemented over the sparse model, so it runs before any coarse model exists:
-SfM points stand in for the coarse Gaussians, and cube-face images are the
-unit of camera assignment.
+Implemented over the sparse model: SfM points decide ownership, and cube-face
+images are the unit of camera assignment.
 
 ```bash
 python3 -m mapping.block_partition <workspace>/sparse/0 <output_dir> --method tree --max-images 4000
@@ -163,26 +147,22 @@ each trained with 8M Gaussians.
 
 ## Stage 2b: block training
 
-`mapping/train_gsplat_with_masks.py --block <manifest.json>:<name>
---coarse_checkpoint <ckpt>` with `gsplat_train_block.proto.txt` (drone
-settings, `cap_max` 8M, 50,000 iterations, `refine_stop_iter` 40,000,
-`opacity_reg_weight` and `scale_reg_weight` 0.005). Patches, like the existing mask and depth ones:
+`mapping/train_gsplat_with_masks.py --block <manifest.json>:<name>` with
+`gsplat_train_block.proto.txt` (drone settings, `cap_max` 8M, 50,000
+iterations, `refine_stop_iter` 40,000, `opacity_reg_weight` and
+`scale_reg_weight` 0.005). Patches, like the existing mask and depth ones:
 
 * **Images.** `Dataset.__init__` keeps only the block's `training_images`. The
-  train/test split is still taken over the full model's indices.
-* **Ownership.** A Gaussian belongs to the block owning the SfM point nearest
-  it in XY (`mapping/block_gaussians.py`).
-* **Initialization.** The trainable splats are the coarse Gaussians the block
-  owns or that lie within 10% of its extent of its points; their opacities,
-  scales, and colors carry over. Swapped in by wrapping
-  `create_splats_with_optimizers`, reached through the globals of
-  simple_trainer's `main`.
-* **Context.** Every other coarse Gaussian is appended to each render, frozen:
-  no gradient, no optimizer state, unseen by the strategy. Without it, a
-  block's images show content the block cannot represent, and it grows
-  floaters to explain it. MCMC only: it reads nothing per Gaussian from the
-  render, whereas DefaultStrategy's densification would see the context.
-* **Budget.** `cap_max` counts trainable Gaussians only.
+  train/test split is still taken over the full model's indices, so held-out
+  images stay held out of every block.
+* **Ownership.** A point or Gaussian belongs to the block owning the SfM point
+  nearest it in XY (`mapping/block_gaussians.py`).
+* **Initialization.** The block is seeded like an ordinary run, but only from
+  the SfM points, and with `run_depth` the depth points, within 10% of its
+  extent of its own points; depth points are randomly thinned to keep the
+  total within 0.8 × `cap_max`. Applied in the `Parser.__init__` patch that
+  appends the depth points.
+* **Strategy.** MCMC, so `cap_max` bounds each block's memory.
 
 ## Stage 3: merge (`mapping/block_gaussians.py`)
 
@@ -190,9 +170,11 @@ Keep each block's Gaussians it owns by the same nearest-point rule and
 concatenate the checkpoints' `splats` into `merged/ckpts/ckpt_merged.pt`
 (evaluates with `simple_trainer --ckpt`) and `merged/ply/point_cloud_merged.ply`
 in the COLMAP frame. `merged/ply/` also holds each block's own Gaussians as
-`block_NN.ply` and the coarse model split by the same rule as
-`coarse_block_NN.ply`, to compare a block with the context it started from.
-Block checkpoints keep their expanded region for SIS.
+`block_NN.ply`.
+
+The concatenation then goes through `OverlapStitching.stitch` with every
+block's full checkpoint and ownership mask. Until SIS lands it logs a warning
+and returns the concatenation unchanged.
 
 `gsplat_train_blocks.sh` then runs the trainer with `--ckpt` on the merged
 checkpoint and the block parameters: it writes the test-split metrics to
@@ -205,7 +187,7 @@ On `data/wixi_chongansi`, compare against run 13 of the
 
 * PSNR, SSIM, and LPIPS of the merged checkpoint on the shared test split
   (`simple_trainer --ckpt`).
-* Peak GPU memory of each stage.
+* Peak GPU memory per block.
 * Seams: renders of test views that straddle a block boundary.
 
 ## Tests
@@ -213,16 +195,16 @@ On `data/wixi_chongansi`, compare against run 13 of the
 * `block_partition_test.py`: balanced splits, covisibility, graph bisection,
   point ownership, image coverage, and the image-limited tree.
 * `block_gaussians_test.py`: nearest-point ownership, the expanded region, the
-  frame inverse, and checkpoint lookup.
+  frame inverse, seed thinning, and checkpoint lookup.
 * The trainer patches need a GPU and are untested.
 
 ## Risks
 
-* **Coarse stage memory.** It still holds the whole scene. If 10M Gaussians at
-  full resolution do not fit, lower `cap_max` or raise `data_factor` for this
-  stage only.
-* **Appearance jumps** between blocks trained on different image subsets. That
-  is what GCR addresses in the next step.
+* **Floaters at block edges.** A block's images show content outside its
+  expanded region that it can only explain with Gaussians of its own; they
+  fall outside its ownership and are cropped at merge, but cost budget.
+* **Seams and appearance jumps** between blocks trained on different image
+  subsets. Overlap stitching and GCR address these in the next step.
 * **MCMC relocation** can move Gaussians outside the block. They are dropped
   at merge, which wastes budget but does not corrupt the result.
 * **Single GPU.** The patches are applied in-process; a multi-GPU launch would

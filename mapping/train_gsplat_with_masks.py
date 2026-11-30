@@ -4,8 +4,8 @@
 gsplat's COLMAP dataset only carries one mask per camera (the undistortion
 ROI), so per-image masks are attached here instead: its __getitem__ is wrapped
 to load "<data_dir>/masks/<image_name>.png" alongside each image. Takes
-simple_trainer's own arguments, plus --job_parameters, and --block with
---coarse_checkpoint to train one block (doc/block_training.md).
+simple_trainer's own arguments, plus --job_parameters, and --block to train one block
+(doc/block_training.md).
 """
 import concurrent.futures
 import os
@@ -164,36 +164,39 @@ def attach_depths(dataset_class, depth_filter):
 UNRENDERED_DEPTH = 1e-3
 
 
-def initialize_from_depth_points(parser_class, maximum_points=None):
-    """Seed the Gaussians from the sparse SfM points plus the merged depth cloud.
+def select_seed_points(parser_class, with_depth_points, maximum_points=None, region=None):
+    """Seed the Gaussians from the sparse SfM points plus, optionally, the merged depth cloud.
 
     simple_trainer's sfm init reads parser.points and parser.points_rgb.
     depth_points.ply covers what SfM never triangulated; it is in the COLMAP
     frame, so it goes through the normalizing transform the parser solved from
-    the sparse points. With `maximum_points` set, the depth points are randomly
-    thinned so the total stays within it.
+    the sparse points. `region` is a block's (points, owners, index): only seed
+    points in its expanded region are kept. With `maximum_points` set, the
+    depth points are randomly thinned so the total stays within it.
     """
     original_init = parser_class.__init__
 
     def __init__(self, *args, **kwargs):
         original_init(self, *args, **kwargs)
-        path = os.path.join(self.data_dir, POINT_CLOUD_NAME)
-        if not os.path.exists(path):
-            return
-        points, colours = read_point_cloud(path)
-        if maximum_points is not None:
-            depth_budget = max(maximum_points - len(self.points), 0)
-            if len(points) > depth_budget:
-                print(f"Randomly keeping {depth_budget} of {len(points)} depth points")
-                kept = np.random.default_rng(0).choice(len(points), depth_budget, replace=False)
-                points, colours = points[kept], colours[kept]
         sfm_count = len(self.points)
-        self.points = np.concatenate(
-            [self.points, transform_points(self.transform, points)]).astype(np.float32)
-        self.points_rgb = np.concatenate([self.points_rgb, colours]).astype(np.uint8)
-        self.points_err = np.concatenate(
-            [self.points_err, np.zeros(len(points))]).astype(np.float32)
-        print(f"Initializing from {sfm_count} SfM points and {len(points)} depth points in {path}")
+        path = os.path.join(self.data_dir, POINT_CLOUD_NAME)
+        if with_depth_points and os.path.exists(path):
+            points, colours = read_point_cloud(path)
+            self.points = np.concatenate(
+                [self.points, transform_points(self.transform, points)]).astype(np.float32)
+            self.points_rgb = np.concatenate([self.points_rgb, colours]).astype(np.uint8)
+            self.points_err = np.concatenate(
+                [self.points_err, np.zeros(len(points))]).astype(np.float32)
+        inside = np.ones(len(self.points), dtype=bool)
+        if region is not None:
+            inside = block_gaussians.expanded_region(
+                block_gaussians.to_colmap(self.transform, self.points), *region)
+        sfm, depth = block_gaussians.seed_point_indices(inside, sfm_count, maximum_points)
+        kept = np.concatenate([sfm, depth])
+        self.points, self.points_rgb, self.points_err = (
+            self.points[kept], self.points_rgb[kept], self.points_err[kept])
+        print(f"Initializing from {len(sfm)} SfM points and {len(depth)} of "
+              f"{len(inside) - sfm_count} depth points", flush=True)
 
     parser_class.__init__ = __init__
 
@@ -248,8 +251,8 @@ def composite_over_background(rendering, color):
 def restrict_to_images(dataset_class, image_names):
     """Keep only a block's images in both splits.
 
-    The split is still taken over the full model's indices, so an image held
-    out of the coarse run stays held out of every block.
+    The split is still taken over the full model's indices, so every block
+    holds out the same images.
     """
     original_init = dataset_class.__init__
 
@@ -261,44 +264,15 @@ def restrict_to_images(dataset_class, image_names):
     dataset_class.__init__ = __init__
 
 
-def train_block(trainer, coarse_checkpoint, points, owners, block, result_dir):
-    """Start from the coarse Gaussians around the block and render the rest frozen.
-
-    `trainer` is simple_trainer's namespace. The coarse Gaussians in the
-    block's expanded region become the trainable splats; the rest are
-    appended to every render with no gradient or optimizer state, so the
-    block's images never show content it would have to explain with floaters.
-    MCMC only: it reads nothing per Gaussian from the render, while
-    DefaultStrategy's densification would see the context in it.
-    """
-    coarse = torch.load(coarse_checkpoint, map_location="cpu", weights_only=True)["splats"]
-    context = {}
+def save_scene_transform(trainer, result_dir):
+    """Save the parser's COLMAP-to-normalized similarity, which the block merge reads."""
     original_create = trainer["create_splats_with_optimizers"]
 
     def create_splats_with_optimizers(parser, *args, **kwargs):
-        splats, optimizers = original_create(parser, *args, **kwargs)
         np.save(os.path.join(result_dir, "scene_transform.npy"), parser.transform)
-        means = block_gaussians.to_colmap(parser.transform, coarse["means"].numpy())
-        inside = torch.from_numpy(block_gaussians.expanded_region(means, points, owners, block))
-        print(f"Block: {int(inside.sum())} trainable and {int((~inside).sum())} frozen coarse Gaussians", flush=True)
-        for name, optimizer in optimizers.items():
-            device = splats[name].device
-            assert coarse[name].shape[1:] == splats[name].shape[1:], f"coarse {name} has another shape"
-            splats[name] = torch.nn.Parameter(coarse[name][inside].to(device))
-            optimizer.param_groups[0]["params"] = [splats[name]]
-            context[name] = coarse[name][~inside].to(device)
-        return splats, optimizers
-
-    runner_class = trainer["Runner"]
-    original_rasterize = runner_class.rasterize_splats
-
-    def rasterize_splats(self, *args, splats=None, **kwargs):
-        splats = self.splats if splats is None else splats
-        combined = {name: torch.cat([splats[name], context[name]]) for name in context}
-        return original_rasterize(self, *args, splats=combined, **kwargs)
+        return original_create(parser, *args, **kwargs)
 
     trainer["create_splats_with_optimizers"] = create_splats_with_optimizers
-    runner_class.rasterize_splats = rasterize_splats
 
 
 def take_option(name):
@@ -444,7 +418,7 @@ def load_job_parameters():
 original_cli = gsplat.distributed.cli
 
 
-block_training = None
+block_region = None
 
 
 def cli_with_configuration(function, configuration, verbose=False):
@@ -456,27 +430,22 @@ def cli_with_configuration(function, configuration, verbose=False):
     # simple_trainer's functions and classes are only reachable once
     # runpy has defined them, through the globals of its main.
     record_per_image_metrics(function.__globals__["Runner"])
-    if block_training is not None:
-        train_block(function.__globals__, *block_training, configuration.result_dir)
+    if block_region is not None:
+        save_scene_transform(function.__globals__, configuration.result_dir)
     return original_cli(function, configuration, verbose=verbose)
 
 
 gsplat.distributed.cli = cli_with_configuration
-# --block <manifest.json>:<name> trains one block of block_partition.py's
-# manifest, from --coarse_checkpoint.
+# --block <manifest.json>:<name> trains one block of block_partition.py's manifest.
 block_option = take_option("--block")
-coarse_checkpoint = take_option("--coarse_checkpoint")
 parameters = load_job_parameters()
 if block_option is not None:
-    assert coarse_checkpoint is not None, "--block needs --coarse_checkpoint"
     assert parameters is not None and parameters.strategy == gsplat_pb2.STRATEGY_MCMC, \
         "block training needs STRATEGY_MCMC"
-    if parameters.mcmc_prune_steps:
-        raise ValueError("significance pruning does not support frozen block context")
     manifest_path, block_name = block_option.rsplit(":", 1)
     block, block_index, block_points, block_owners = block_gaussians.load_block(manifest_path, block_name)
     restrict_to_images(Dataset, set(block["training_images"]))
-    block_training = (coarse_checkpoint, block_points, block_owners, block_index)
+    block_region = (block_points, block_owners, block_index)
 strategy_classes = [gsplat.strategy.DefaultStrategy, gsplat.strategy.MCMCStrategy]
 if parameters is not None and parameters.stop_regularization_after_refinement:
     stop_regularization_after_refinement(gsplat.losses, strategy_classes, parameters.refine_stop_iter)
@@ -497,12 +466,12 @@ if training and depth_loss_enabled(parameters):
         schedule_depth_loss(
             gsplat.losses, [gsplat.strategy.DefaultStrategy, gsplat.strategy.MCMCStrategy],
             parameters.depth_lambda_begin, parameters.depth_lambda_final, parameters.refine_stop_iter)
-if training and parameters.run_depth:
+if training and (parameters.run_depth or block_region is not None):
     # MCMC never grows past cap_max, so leave it room to relocate and add.
     maximum_points = (
         int(0.8 * parameters.cap_max) if parameters.strategy == gsplat_pb2.STRATEGY_MCMC else None
     )
-    initialize_from_depth_points(Parser, maximum_points)
+    select_seed_points(Parser, parameters.run_depth, maximum_points, block_region)
 capture_scene_transform(Parser)
 export_in_colmap_frame(gsplat)
 runpy.run_path(os.path.join(EXAMPLES_DIR, "simple_trainer.py"), run_name="__main__")
