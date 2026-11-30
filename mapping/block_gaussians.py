@@ -147,7 +147,9 @@ def main():
               for key in blocks[0][0]}
     merged = OverlapStitching().stitch(blocks, merged)
 
-    torch.save({"step": step, "splats": merged}, os.path.join(arguments.output_dir, "ckpts", "ckpt_merged.pt"))
+    # Named as simple_trainer names its own, so the merge evaluates like any run.
+    torch.save({"step": step, "splats": merged},
+               os.path.join(arguments.output_dir, "ckpts", f"ckpt_{step}_rank0.pt"))
     export_ply(os.path.join(ply_dir, "point_cloud_merged.ply"), merged, transform)
     print(f"merged {len(merged['means'])} Gaussians from {len(names)} blocks", flush=True)
 

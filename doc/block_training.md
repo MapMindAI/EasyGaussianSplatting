@@ -21,7 +21,7 @@ scored substantially better than fine-tuning blocks from a global coarse model.
 
 ```bash
 docker run --rm --gpus all -v "$PWD":/workspace -w /workspace ghcr.io/mapmindai/gaussiansplatting:latest \
-  bash -lc 'scripts/gsplat_train_blocks.sh <workspace> [max_images] [block.proto.txt] [output_dir]'
+  bash -lc 'scripts/gsplat_train_blocks.sh <workspace> [max_images] [block.proto.txt] [output_dir] [test_every]'
 ```
 
 Results go to `<workspace>/block_training_<YYYYmmdd_HHMMSS>/{partition,blocks/block_NN,merged}`.
@@ -167,8 +167,8 @@ iterations, `refine_stop_iter` 40,000, `opacity_reg_weight` and
 ## Stage 3: merge (`mapping/block_gaussians.py`)
 
 Keep each block's Gaussians it owns by the same nearest-point rule and
-concatenate the checkpoints' `splats` into `merged/ckpts/ckpt_merged.pt`
-(evaluates with `simple_trainer --ckpt`) and `merged/ply/point_cloud_merged.ply`
+concatenate the checkpoints' `splats` into `merged/ckpts/ckpt_<step>_rank0.pt`,
+named like a training run's (evaluates with `simple_trainer --ckpt`), and `merged/ply/point_cloud_merged.ply`
 in the COLMAP frame. `merged/ply/` also holds each block's own Gaussians as
 `block_NN.ply`.
 
@@ -179,6 +179,10 @@ and returns the concatenation unchanged.
 `gsplat_train_blocks.sh` then runs the trainer with `--ckpt` on the merged
 checkpoint and the block parameters: it writes the test-split metrics to
 `merged/stats/` and the trajectory video to `merged/videos/traj_<step>.mp4`.
+Last, `mapping/benchmark/evaluate_sweep.sh` evaluates every block and the
+merged model with `test_every` (default: the block parameters') into
+`<run>/renders_test_every_<N>/`, with per-view metrics. A block is evaluated
+on the whole scene's test views, so views outside it score low.
 
 ## Evaluation
 

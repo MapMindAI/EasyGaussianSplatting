@@ -361,6 +361,9 @@ mapping/benchmark/evaluate_sweep.sh data/panorama/grid_sweep 8
 mapping/benchmark/evaluate_sweep.sh data/panorama 8
 ```
 
+An optional third argument names the workspace for runs nested deeper than
+its child, such as the blocks of `scripts/gsplat_train_blocks.sh`.
+
 The [historical sweep configurations](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Parameter-Sweep)
 are documented in the wiki. To sweep on a remote GPU instead,
 `mapping/benchmark/gsplat_server_sweep.py` submits the same files to a training
