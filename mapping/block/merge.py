@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Merge the trained blocks into one model of the scene.
 
-A Gaussian belongs to the block owning the SfM point nearest it in XY, from
-the `<method>_points.npz` partition.py writes beside its manifest. Each
-block trained in its own workspace, so in the normalized frame gsplat solved
-from its own model; its owned Gaussians are carried into the frame gsplat
-solves from the whole scene, concatenated, and then stitched across the
-block overlaps by stitching.OverlapStitching.
+stitching.OverlapStitching picks the Gaussians to keep from each block: its
+core, and those that win near the block boundaries, placed against the SfM
+points and owners of the `<method>_points.npz` partition.py writes beside its
+manifest. Each block trained in its own workspace, so in the normalized frame
+gsplat solved from its own model: every block is carried to the COLMAP frame
+for the stitching, and the concatenation into the frame gsplat solves from
+the whole scene.
 
-Usage: python3 -m mapping.block.merge <workspace> <manifest.json> <blocks_dir> <output_dir>
+Usage: python3 -m mapping.block.merge <workspace> <manifest.json> <blocks_dir> <output_dir> [--band-fraction F]
 """
 import argparse
 import json
@@ -18,9 +19,7 @@ import re
 import sys
 
 import numpy as np
-from scipy import spatial
-
-from mapping.block.stitching import OverlapStitching
+from mapping.block.stitching import BAND_FRACTION, OverlapStitching
 from mapping.gsplat_world_frame import GSPLAT_EXAMPLES_DIR, restore_colmap_coordinates
 
 # Each block's training run, inside its workspace, as gsplat_train_blocks.sh names it.
@@ -33,17 +32,6 @@ def load_manifest(manifest_path):
         manifest = json.load(file)
     owned = np.load(os.path.join(os.path.dirname(manifest_path), manifest["points"]))
     return manifest, owned["points"], owned["owners"]
-
-
-def to_colmap(transform, means):
-    """Means from gsplat's normalized frame to the COLMAP frame."""
-    inverse = np.linalg.inv(transform)
-    return means @ inverse[:3, :3].T + inverse[:3, 3]
-
-
-def nearest_owners(positions, points, owners):
-    _, nearest = spatial.cKDTree(points[:, :2]).query(positions[:, :2], workers=-1)
-    return owners[nearest]
 
 
 def latest_checkpoint(result_dir):
@@ -61,14 +49,10 @@ def workspace_transform(workspace):
     return Parser(workspace, factor=1, normalize=True).transform
 
 
-def block_to_scene(block_transform, scene_transform):
-    """The similarity whose inverse restore_colmap_coordinates applies to carry a
-    block's Gaussians from its normalized frame into the scene's."""
-    return block_transform @ np.linalg.inv(scene_transform)
-
-
 def transformed(splats, transform):
-    """`splats` with the inverse of the similarity `transform` applied.
+    """`splats` with the inverse of the similarity `transform` applied: from the
+    normalized frame `transform` defines to the COLMAP frame, or with its
+    inverse, back.
 
     View-dependent colors are not rotated with them.
     """
@@ -80,11 +64,10 @@ def transformed(splats, transform):
             "quats": torch.from_numpy(quats).float()}
 
 
-def export_ply(path, splats, transform):
-    """Write `splats` from gsplat's normalized frame `transform` as a PLY in the COLMAP frame."""
+def export_ply(path, splats):
     from gsplat import export_splats
 
-    export_splats(**transformed(splats, transform), format="ply", save_to=path)
+    export_splats(**splats, format="ply", save_to=path)
 
 
 def masked(splats, mask):
@@ -100,7 +83,10 @@ def main():
     parser.add_argument("manifest", help="partition.py's <method>.json")
     parser.add_argument("blocks_dir", help="One block workspace per block, by name, as workspaces.py writes.")
     parser.add_argument("output_dir")
+    parser.add_argument("--band-fraction", type=float, default=BAND_FRACTION,
+                        help="Stitching band half-width, as a share of the median block extent.")
     arguments = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
 
     import torch
 
@@ -111,27 +97,30 @@ def main():
     os.makedirs(os.path.join(arguments.output_dir, "ckpts"), exist_ok=True)
     os.makedirs(ply_dir, exist_ok=True)
     blocks, step = [], 0
-    for index, name in enumerate(names):
+    for name in names:
         result_dir = os.path.join(arguments.blocks_dir, name, RUN_NAME)
         checkpoint = torch.load(latest_checkpoint(result_dir), map_location="cpu", weights_only=True)
-        splats = checkpoint["splats"]
-        transform = np.load(os.path.join(result_dir, "scene_transform.npy"))
-        if splats["shN"].shape[1]:
+        if checkpoint["splats"]["shN"].shape[1]:
             logging.warning("%s: view-dependent colors keep their block's orientation", name)
-        mask = nearest_owners(to_colmap(transform, splats["means"].numpy()), points, owners) == index
-        print(f"{name}: owns {int(mask.sum())} of {len(mask)} Gaussians", flush=True)
-        owned = masked(splats, mask)
-        export_ply(os.path.join(ply_dir, f"{name}.ply"), owned, transform)
-        blocks.append(transformed(owned, block_to_scene(transform, scene)))
+        transform = np.load(os.path.join(result_dir, "scene_transform.npy"))
+        blocks.append(transformed(checkpoint["splats"], transform))
         step = max(step, checkpoint["step"])
-        del checkpoint, splats
+        del checkpoint
+    masks = OverlapStitching(arguments.band_fraction).keep_masks(
+        [{key: splats[key].numpy() for key in ("means", "scales", "quats", "opacities")} for splats in blocks],
+        points, owners)
+    for index, (name, mask) in enumerate(zip(names, masks)):
+        print(f"{name}: keeps {int(mask.sum())} of {len(mask)} Gaussians", flush=True)
+        blocks[index] = masked(blocks[index], mask)
+        export_ply(os.path.join(ply_dir, f"{name}.ply"), blocks[index])
     merged = {key: torch.cat([splats[key] for splats in blocks]) for key in blocks[0]}
-    merged = OverlapStitching().stitch(blocks, merged)
+    del blocks
+    export_ply(os.path.join(ply_dir, "point_cloud_merged.ply"), merged)
+    merged = transformed(merged, np.linalg.inv(scene))
 
     # Named as simple_trainer names its own, so the merge evaluates like any run.
     torch.save({"step": step, "splats": merged},
                os.path.join(arguments.output_dir, "ckpts", f"ckpt_{step}_rank0.pt"))
-    export_ply(os.path.join(ply_dir, "point_cloud_merged.ply"), merged, scene)
     print(f"merged {len(merged['means'])} Gaussians from {len(names)} blocks", flush=True)
 
 

@@ -8,8 +8,9 @@
 # writes one workspace per block, holding the poses of its images and the SfM
 # points they observe. Each block is then trained in turn by gsplat_train.sh
 # like any workspace, which merges its depth_points.ply from its own images.
-# The merge carries each block's owned Gaussians into the scene's frame,
-# concatenates and stitches them, then evaluates the merged model on the
+# The merge stitches the blocks, keeping each one's core and the Gaussians
+# that win near its boundaries, carries them into the scene's frame and
+# concatenates them, then evaluates the merged model on the
 # scene's test images and renders the trajectory video with it; each block's
 # run has already evaluated it on its own.
 # Results go to <workspace>/block_training_<YYYYmmdd_HHMMSS>. A stage whose
