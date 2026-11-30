@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 USAGE="usage: $0 <folder> [--parameters parameters.proto.txt] [--run-name NAME]"
 FOLDER=${1:?${USAGE}}
 shift
-PARAMETERS=gsplat_server/config/gsplat_train_drone.proto.txt
+PARAMETERS=gsplat_server/config/gsplat_train_atlas.proto.txt
 RUN_NAME=gsplat_output
 while [ $# -gt 0 ]; do
   case "$1" in
