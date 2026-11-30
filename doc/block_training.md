@@ -23,13 +23,17 @@ blocks from a global coarse model.
 
 ```bash
 docker run --rm --gpus all -v "$PWD":/workspace -w /workspace ghcr.io/mapmindai/gaussiansplatting:latest \
-  bash -lc 'scripts/gsplat_train_blocks.sh <workspace> [max_images] [block.proto.txt] [output_dir] [evaluate_every]'
+  bash -lc 'scripts/gsplat_train_blocks.sh <workspace> [--max-images 4000] [--parameters block.proto.txt] [--output-dir DIR] [--evaluate-every 8]'
 ```
+
+Every option keeps its default when left out; for example
+`scripts/gsplat_train_blocks.sh <workspace> --output-dir <workspace>/block_training_<YYYYmmdd_HHMMSS>`
+resumes that run.
 
 Results go to `<workspace>/block_training_<YYYYmmdd_HHMMSS>/{partition,blocks/block_NN,merged}`,
 each block's run in `blocks/block_NN/gsplat_output`.
 A stage whose output exists is skipped, so passing an earlier run's folder as
-`output_dir` resumes it at the first unfinished block.
+`--output-dir` resumes it at the first unfinished block.
 
 Before partitioning, the script generates masks enabled by `mask_people` or
 `mask_sky` in the block parameters, then VGGT-Omega depths when they set
@@ -197,7 +201,7 @@ per image too, to `merged/stats/`. Neither the blocks nor the merged model
 render a trajectory video (`--disable_video`).
 
 Last, `mapping/benchmark/evaluate_sweep.sh` evaluates every block, on its own
-workspace, and the merged model, on the scene, at `evaluate_every` (default 8)
+workspace, and the merged model, on the scene, at `--evaluate-every` (default 8)
 into `<run>/renders_test_every_<N>/`, with per-image metrics. Most of those
 images were trained on, so these scores run higher than the held-out ones.
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Container: train a large scene block by block (doc/block_training.md).
 #
-# Usage: scripts/gsplat_train_blocks.sh <workspace> [max_images] [block.proto.txt] [output_dir] [evaluate_every]
+# Usage: scripts/gsplat_train_blocks.sh <workspace> [--max-images N] [--parameters block.proto.txt]
+#                                      [--output-dir DIR] [--evaluate-every N]
 #
-# Generates masks and depths enabled by the parameters, then partitions sparse/0
-# into tree blocks of at most max_images training images (default 4000) and
+# Generates masks and depths enabled by the parameters (default
+# gsplat_server/config/gsplat_train_block.proto.txt), then partitions sparse/0
+# into tree blocks of at most --max-images training images (default 4000) and
 # writes one workspace per block, holding the poses of its images and the SfM
 # points they observe. Each block is then trained in turn by gsplat_train.sh
 # like any workspace, which merges its depth_points.ply from its own images.
@@ -12,19 +14,31 @@
 # concatenates and stitches them, then evaluates the merged model on the
 # scene's test images; each block's run has already evaluated it on its own.
 # No run renders a trajectory video. evaluate_sweep.sh finally evaluates
-# every block and the merged model again on every evaluate_every-th image
+# every block and the merged model again on every --evaluate-every-th image
 # (default 8), most of which they trained on.
 # Results go to <workspace>/block_training_<YYYYmmdd_HHMMSS>. A stage whose
-# output exists is skipped, so passing an earlier run's folder as output_dir
+# output exists is skipped, so passing an earlier run's folder as --output-dir
 # resumes it at the first unfinished block.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-WORKSPACE_PATH=${1:?usage: $0 <workspace> [max_images] [block.proto.txt] [output_dir] [evaluate_every]}
-MAX_IMAGES=${2:-4000}
-BLOCK_PARAMETERS=${3:-gsplat_server/config/gsplat_train_block.proto.txt}
-OUTPUT_DIR=${4:-${WORKSPACE_PATH}/block_training_$(date +%Y%m%d_%H%M%S)}
-EVALUATE_EVERY=${5:-8}
+USAGE="usage: $0 <workspace> [--max-images N] [--parameters block.proto.txt] [--output-dir DIR] [--evaluate-every N]"
+WORKSPACE_PATH=${1:?${USAGE}}
+shift
+MAX_IMAGES=4000
+BLOCK_PARAMETERS=gsplat_server/config/gsplat_train_block.proto.txt
+OUTPUT_DIR=${WORKSPACE_PATH}/block_training_$(date +%Y%m%d_%H%M%S)
+EVALUATE_EVERY=8
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --max-images) MAX_IMAGES=${2:?${USAGE}} ;;
+    --parameters) BLOCK_PARAMETERS=${2:?${USAGE}} ;;
+    --output-dir) OUTPUT_DIR=${2:?${USAGE}} ;;
+    --evaluate-every) EVALUATE_EVERY=${2:?${USAGE}} ;;
+    *) echo "${USAGE}" >&2; exit 1 ;;
+  esac
+  shift 2
+done
 MANIFEST=${OUTPUT_DIR}/partition/tree.json
 BLOCKS_DIR=${OUTPUT_DIR}/blocks
 # Each block's run sits in its workspace, where merge.RUN_NAME finds it.
