@@ -342,7 +342,9 @@ mapping/benchmark/grid_sweep.sh data/panorama [parameters.proto.txt] \
 ```
 
 A repeated field's value joins its entries with `+`, so
-`mcmc_prune_steps=10000+20000,15000` is two runs, one pruning twice.
+`mcmc_prune_steps=10000+20000,15000` is two runs, one pruning twice. Entries
+append to the base file's, so sweep it over a base without `mcmc_prune_steps`
+(not `gsplat_train_drone.proto.txt`).
 
 `mapping/benchmark/evaluate_sweep.sh` re-evaluates every run of such a sweep,
 or every `gsplat_output_*` run when given the workspace itself, from its final

@@ -170,7 +170,8 @@ DefaultStrategy.
 
 Optional `mcmc_prune_steps` deletes low-significance Gaussians and lowers
 `cap_max`; see [pruning during MCMC training](local_gsplat_training.md#prune-during-mcmc-training)
-for settings and supported modes. Regenerate client/server protobuf bindings
+for settings and supported modes. The drone config prunes at 15000 and 25000,
+keeping 0.9 each time. Regenerate client/server protobuf bindings
 after updating the schema.
 
 The Gaussian learning rates match `simple_trainer` by default, except
