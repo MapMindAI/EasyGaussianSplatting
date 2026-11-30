@@ -59,11 +59,20 @@ def test_graph_separates_weakly_linked_clusters():
     assert labels[0] != labels[1]
 
 
-def test_images_train_their_main_block_and_any_well_covered_one():
-    coverages = np.array([[0.5, 0.0], [0.3, 0.15], [0.05, 0.08], [0.0, 0.0]])
-    membership = partition.image_membership(coverages, visibility=0.1)
+def test_images_train_their_main_block_and_any_well_covered_expansion():
+    coverages = np.array([[0.5, 0.0], [0.3, 0.05], [0.05, 0.08], [0.0, 0.0]])
+    # The second image's view of block 1 reaches 0.1 only with its expansion.
+    expanded_coverages = np.array([[0.6, 0.0], [0.35, 0.15], [0.07, 0.12], [0.0, 0.0]])
+    membership = partition.image_membership(coverages, expanded_coverages, visibility=0.1)
     # The last image sees no block, like an upward face of sky.
     assert membership.tolist() == [[True, False], [True, True], [False, True], [False, False]]
+
+
+def test_expanded_points_reach_past_the_block():
+    positions = np.array([[x, 0.0, 0.0] for x in range(21)])
+    # Points 0..10 span 0.5 to 9.5 in their middle 90%, so they reach 0.9 past point 10.
+    assert partition.expanded(positions, np.arange(11), expansion=0.1).tolist() == list(range(11))
+    assert partition.expanded(positions, np.arange(11), expansion=0.2).tolist() == list(range(12))
 
 
 def test_image_coverage_counts_occupied_cells_in_front_of_the_camera():
