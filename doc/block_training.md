@@ -23,7 +23,7 @@ blocks from a global coarse model.
 
 ```bash
 docker run --rm --gpus all -v "$PWD":/workspace -w /workspace ghcr.io/mapmindai/gaussiansplatting:latest \
-  bash -lc 'scripts/gsplat_train_blocks.sh <workspace> [max_images] [block.proto.txt] [output_dir]'
+  bash -lc 'scripts/gsplat_train_blocks.sh <workspace> [max_images] [block.proto.txt] [output_dir] [evaluate_every]'
 ```
 
 Results go to `<workspace>/block_training_<YYYYmmdd_HHMMSS>/{partition,blocks/block_NN,merged}`,
@@ -193,8 +193,13 @@ and returns the concatenation unchanged.
 
 `gsplat_train_blocks.sh` then runs the trainer with `--ckpt` on the merged
 checkpoint and the block parameters: it writes the scene's test-split metrics,
-per image too, to `merged/stats/` and the trajectory video to
-`merged/videos/traj_<step>.mp4`.
+per image too, to `merged/stats/`. Neither the blocks nor the merged model
+render a trajectory video (`--disable_video`).
+
+Last, `mapping/benchmark/evaluate_sweep.sh` evaluates every block, on its own
+workspace, and the merged model, on the scene, at `evaluate_every` (default 8)
+into `<run>/renders_test_every_<N>/`, with per-image metrics. Most of those
+images were trained on, so these scores run higher than the held-out ones.
 
 ## Evaluation
 
