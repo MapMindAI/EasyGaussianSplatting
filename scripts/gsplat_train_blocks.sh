@@ -5,7 +5,7 @@
 #
 # Generates masks and depths enabled by the parameters, then partitions sparse/0
 # into tree blocks of at most max_images training images (default 4000),
-# trains each block in turn from its own SfM and depth points, concatenates
+# trains each block in turn from its images' SfM and depth points, concatenates
 # the Gaussians each block owns, stitches their overlaps, and
 # evaluates the merged model and renders the trajectory video with it. Every
 # block and the merged model are then evaluated by evaluate_sweep.sh with

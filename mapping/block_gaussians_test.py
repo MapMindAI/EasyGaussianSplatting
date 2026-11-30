@@ -14,15 +14,6 @@ def test_nearest_owners_ignore_height():
     assert block_gaussians.nearest_owners(positions, POINTS, OWNERS).tolist() == [0, 1]
 
 
-def test_expanded_region_reaches_past_the_block():
-    positions = np.array([[5.0, 5.0, 0.0], [9.6, 5.0, 0.0], [10.2, 5.0, 0.0], [12.0, 5.0, 0.0]])
-    # Block 0's middle 90% spans x 0.45 to 8.55, so it reaches 0.81 past its last point at x 9.
-    region = block_gaussians.expanded_region(positions, POINTS, OWNERS, block=0)
-    assert region.tolist() == [True, True, False, False]
-    region = block_gaussians.expanded_region(positions, POINTS, OWNERS, block=1)
-    assert region.tolist() == [False, True, True, True]
-
-
 def test_to_colmap_inverts_the_parser_similarity():
     transform = np.diag([2.0, 2.0, 2.0, 1.0])
     transform[:3, 3] = [1.0, 0.0, -1.0]
@@ -49,12 +40,13 @@ def test_latest_checkpoint_orders_steps_numerically(tmp_path):
     assert block_gaussians.latest_checkpoint(str(tmp_path)).endswith("ckpt_29999_rank0.pt")
 
 
-def test_seed_point_indices_keep_inside_sfm_and_thin_depth():
-    # Three SfM points then six depth points; the last of each lies outside.
-    inside = np.array([True, True, False, True, True, True, True, True, False])
-    # 6 - 2 SfM = 4 of the 5 inside depth points.
-    sfm, depth = block_gaussians.seed_point_indices(inside, sfm_count=3, maximum_points=6)
-    assert sfm.tolist() == [0, 1]
-    assert len(depth) == 4 and set(depth) <= {3, 4, 5, 6, 7} and np.all(np.diff(depth) > 0)
-    assert len(block_gaussians.seed_point_indices(inside, 3, maximum_points=1)[1]) == 0
-    assert block_gaussians.seed_point_indices(inside, 3)[1].tolist() == [3, 4, 5, 6, 7]
+def test_observed_points_are_the_union_of_the_images_points():
+    point_indices = {"a": np.array([3, 1]), "b": np.array([1, 7]), "c": np.array([9])}
+    assert block_gaussians.observed_points(point_indices, {"a", "b", "unseen"}).tolist() == [1, 3, 7]
+    assert len(block_gaussians.observed_points(point_indices, set())) == 0
+
+
+def test_thinned_keeps_order_within_budget():
+    kept = block_gaussians.thinned(np.arange(10, 20), 4)
+    assert len(kept) == 4 and set(kept) <= set(range(10, 20)) and np.all(np.diff(kept) > 0)
+    assert block_gaussians.thinned(np.arange(3), 5).tolist() == [0, 1, 2]

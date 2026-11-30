@@ -3,8 +3,8 @@
 
 A point or Gaussian belongs to the block owning the SfM point nearest it in
 XY, from the `<method>_points.npz` block_partition.py writes beside its
-manifest. A block trains its expanded region and keeps only the Gaussians it
-owns at merge, where the blocks are concatenated and then stitched across
+manifest. A block is seeded from what its own images observe and keeps only
+the Gaussians it owns at merge, where the blocks are concatenated and then stitched across
 their overlaps by block_stitching.OverlapStitching.
 
 Usage: python3 -m mapping.block_gaussians <manifest.json> <blocks_dir> <output_dir>
@@ -18,10 +18,6 @@ import numpy as np
 from scipy import spatial
 
 from mapping.block_stitching import OverlapStitching
-
-# Share of a block's extent its trainable region reaches past it on each side.
-EXPANSION = 0.1
-
 
 def load_manifest(manifest_path):
     """The manifest, and every SfM point with its owning block."""
@@ -49,14 +45,6 @@ def nearest_owners(positions, points, owners):
     return owners[nearest]
 
 
-def expanded_region(positions, points, owners, block):
-    """Positions the block owns, or within EXPANSION of its middle-90% extent of its points."""
-    own = points[owners == block, :2]
-    low, high = np.percentile(own, [5, 95], axis=0)
-    distance, _ = spatial.cKDTree(own).query(positions[:, :2], workers=-1)
-    return (distance <= EXPANSION * np.max(high - low)) | (nearest_owners(positions, points, owners) == block)
-
-
 def thinned(indices, budget):
     """`indices`, randomly thinned to at most `budget` and kept in order."""
     if len(indices) <= budget:
@@ -64,17 +52,14 @@ def thinned(indices, budget):
     return np.sort(np.random.default_rng(0).choice(indices, budget, replace=False))
 
 
-def seed_point_indices(inside, sfm_count, maximum_points=None):
-    """Seed SfM and depth point indices inside a region, of points ordered SfM then depth.
+def observed_points(point_indices, image_names):
+    """Sorted indices of the SfM points any of `image_names` observes.
 
-    Keeps every SfM point inside; with `maximum_points`, thins the depth points
-    so the total stays within it.
+    `point_indices` maps an image name to the points it observes, as gsplat's
+    parser holds them.
     """
-    sfm = np.flatnonzero(inside[:sfm_count])
-    depth = sfm_count + np.flatnonzero(inside[sfm_count:])
-    if maximum_points is not None:
-        depth = thinned(depth, max(maximum_points - len(sfm), 0))
-    return sfm, depth
+    observed = [point_indices[name] for name in image_names if name in point_indices]
+    return np.unique(np.concatenate(observed)) if observed else np.zeros(0, int)
 
 
 def latest_checkpoint(result_dir):

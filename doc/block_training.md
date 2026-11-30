@@ -8,14 +8,14 @@ the GPU, about 1 KB per Gaussian at SH degree 3. The 10M cap in
 `gsplat_train_drone.proto.txt` therefore needs about 10 GB before rasterization
 buffers. Block training bounds the peak at one block.
 
-Each block trains independently from its own SfM and depth points, which
+Each block trains independently from the SfM and depth points of its own images, which
 scored substantially better than fine-tuning blocks from a global coarse model.
 
 ## Scope
 
 1. **Partition:** split the sparse model into blocks and assign images to them.
-2. **Blocks:** train each block on its own from the SfM and depth points in its
-   expanded region, one process at a time.
+2. **Blocks:** train each block on its own, seeded from the SfM points its
+   images observe and a depth cloud merged from its images, one process at a time.
 3. **Merge:** crop each block to the Gaussians it owns, concatenate, and
    stitch the overlaps (`mapping/block_stitching.py`, not implemented yet).
 
@@ -36,13 +36,13 @@ partitioning or training.
 
 Next steps: StitchGS's overlap stitching (SIS) in `OverlapStitching`, and
 global appearance refinement with frozen geometry (GCR). Block checkpoints
-keep their expanded-region Gaussians for SIS. LoD is out of scope.
+keep every Gaussian they trained for SIS. LoD is out of scope.
 
 ```mermaid
 flowchart LR
     WS["Workspace<br/>images, sparse/0, masks, depths"] --> PART["block_partition.py<br/>tree, max images per block"]
     PART --> MANIFEST["partition/tree.json<br/>+ tree_points.npz"]
-    MANIFEST --> TRAIN["Block training<br/>one block per process,<br/>seeded from its SfM + depth points"]
+    MANIFEST --> TRAIN["Block training<br/>one block per process,<br/>seeded from its images' SfM + depth points"]
     WS --> TRAIN
     TRAIN --> BLOCKS["block_NN ckpt + PLY"]
     BLOCKS --> MERGE["block_gaussians.py<br/>crop to owner, concatenate"]
@@ -87,9 +87,13 @@ Every method gives each point an owning block:
   covisibility graph, edges weighted by shared points; each point goes to the
   block most of its observing frames belong to.
 
-**Image assignment.** An image trains every block whose points cover at least
-`--visibility` (default 0.1) of it, and the block covering most of it; an image
-no point reaches trains none. Coverage is geometric: a 20k-point sample is
+**Image assignment.** An image trains every block whose expanded points cover
+at least `--visibility` (default 0.1) of it, and the block whose own points
+cover most of it (its main block); an image no point reaches trains none. A
+block's expanded points are its own plus every point within `--expansion`
+(default 0.1) of its extent past them, the extent being the longer side of the
+box around its points' middle 90% in XY. Images looking across a boundary
+therefore train both sides, and `--max-images` counts these images. Coverage is geometric: a 20k-point sample is
 projected into every image and binned on a 32 x 32 grid, ignoring occlusion.
 SfM tracks would undercount it, since a drone image shares tracks with only
 its ~10 nearest frames, while distant orbits clearly see the same block.
@@ -107,6 +111,8 @@ blocks differ; `duplication` is blocks trained per image; `largest_over_mean_tra
 bounds the slowest block.
 
 ### Results on `data/wuxi_chongansi_complete`
+
+Measured before the expansion, on each block's own points.
 
 1,342 frames (8,052 images) from 7 drone flights, 259k points; 815k of the
 900k frame pairs share a point, since orbiting cameras all see the site center.
@@ -157,11 +163,14 @@ iterations, `refine_stop_iter` 40,000, `opacity_reg_weight` and
   images stay held out of every block.
 * **Ownership.** A point or Gaussian belongs to the block owning the SfM point
   nearest it in XY (`mapping/block_gaussians.py`).
-* **Initialization.** The block is seeded like an ordinary run, but only from
-  the SfM points, and with `run_depth` the depth points, within 10% of its
-  extent of its own points; depth points are randomly thinned to keep the
-  total within 0.8 × `cap_max`. Applied in the `Parser.__init__` patch that
-  appends the depth points.
+* **Initialization.** The block is seeded like an ordinary run, but from its
+  own images rather than a crop of the scene: the SfM points any of its
+  training images observes and, with `run_depth`, a depth cloud merged from
+  those images' depths alone, with the scene cloud's voxel, confidence filter,
+  and masks. The cloud is written once as
+  `partition/<block>_depth_points.ply` and rebuilt when those settings change.
+  Depth points are randomly thinned to keep the total within 0.8 × `cap_max`.
+  Applied in the `Parser.__init__` patch that appends the depth points.
 * **Strategy.** MCMC, so `cap_max` bounds each block's memory.
 
 ## Stage 3: merge (`mapping/block_gaussians.py`)
@@ -197,16 +206,15 @@ On `data/wixi_chongansi`, compare against run 13 of the
 ## Tests
 
 * `block_partition_test.py`: balanced splits, covisibility, graph bisection,
-  point ownership, image coverage, and the image-limited tree.
-* `block_gaussians_test.py`: nearest-point ownership, the expanded region, the
-  frame inverse, seed thinning, and checkpoint lookup.
+  point ownership, image coverage, expanded points, and the image-limited tree.
+* `block_gaussians_test.py`: nearest-point ownership, the frame inverse,
+  observed SfM points, seed thinning, and checkpoint lookup.
 * The trainer patches need a GPU and are untested.
 
 ## Risks
 
-* **Floaters at block edges.** A block's images show content outside its
-  expanded region that it can only explain with Gaussians of its own; they
-  fall outside its ownership and are cropped at merge, but cost budget.
+* **Seed beyond the block.** Its images also see distant content, which seeds
+  Gaussians outside its ownership; they are cropped at merge, but cost budget.
 * **Seams and appearance jumps** between blocks trained on different image
   subsets. Overlap stitching and GCR address these in the next step.
 * **MCMC relocation** can move Gaussians outside the block. They are dropped

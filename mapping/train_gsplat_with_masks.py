@@ -8,6 +8,7 @@ simple_trainer's own arguments, plus --job_parameters, and --block to train one 
 (doc/block_training.md).
 """
 import concurrent.futures
+import json
 import os
 import pathlib
 import pprint
@@ -164,41 +165,69 @@ def attach_depths(dataset_class, depth_filter):
 UNRENDERED_DEPTH = 1e-3
 
 
-def select_seed_points(parser_class, with_depth_points, maximum_points=None, region=None):
-    """Seed the Gaussians from the sparse SfM points plus, optionally, the merged depth cloud.
+def select_seed_points(parser_class, depth_cloud=None, maximum_points=None, image_names=None):
+    """Seed the Gaussians from the sparse SfM points plus, optionally, a depth cloud.
 
     simple_trainer's sfm init reads parser.points and parser.points_rgb.
-    depth_points.ply covers what SfM never triangulated; it is in the COLMAP
-    frame, so it goes through the normalizing transform the parser solved from
-    the sparse points. `region` is a block's (points, owners, index): only seed
-    points in its expanded region are kept. With `maximum_points` set, the
-    depth points are randomly thinned so the total stays within it.
+    `depth_cloud` maps the data directory to a cloud covering what SfM never
+    triangulated; it is in the COLMAP frame, so it goes through the
+    normalizing transform the parser solved from the sparse points. With
+    `image_names`, only the SfM points those images observe are kept. With
+    `maximum_points`, the depth points are randomly thinned so the total stays
+    within it.
     """
     original_init = parser_class.__init__
 
     def __init__(self, *args, **kwargs):
         original_init(self, *args, **kwargs)
-        sfm_count = len(self.points)
-        path = os.path.join(self.data_dir, POINT_CLOUD_NAME)
-        if with_depth_points and os.path.exists(path):
+        sfm = np.arange(len(self.points))
+        if image_names is not None:
+            sfm = block_gaussians.observed_points(self.point_indices, image_names)
+        points, colours = np.zeros((0, 3)), np.zeros((0, 3), np.uint8)
+        path = None if depth_cloud is None else depth_cloud(self.data_dir)
+        if path is not None and os.path.exists(path):
             points, colours = read_point_cloud(path)
-            self.points = np.concatenate(
-                [self.points, transform_points(self.transform, points)]).astype(np.float32)
-            self.points_rgb = np.concatenate([self.points_rgb, colours]).astype(np.uint8)
-            self.points_err = np.concatenate(
-                [self.points_err, np.zeros(len(points))]).astype(np.float32)
-        inside = np.ones(len(self.points), dtype=bool)
-        if region is not None:
-            inside = block_gaussians.expanded_region(
-                block_gaussians.to_colmap(self.transform, self.points), *region)
-        sfm, depth = block_gaussians.seed_point_indices(inside, sfm_count, maximum_points)
-        kept = np.concatenate([sfm, depth])
-        self.points, self.points_rgb, self.points_err = (
-            self.points[kept], self.points_rgb[kept], self.points_err[kept])
+        depth = np.arange(len(points))
+        if maximum_points is not None:
+            depth = block_gaussians.thinned(depth, max(maximum_points - len(sfm), 0))
+        self.points = np.concatenate(
+            [self.points[sfm], transform_points(self.transform, points[depth])]).astype(np.float32)
+        self.points_rgb = np.concatenate([self.points_rgb[sfm], colours[depth]]).astype(np.uint8)
+        self.points_err = np.concatenate([self.points_err[sfm], np.zeros(len(depth))]).astype(np.float32)
         print(f"Initializing from {len(sfm)} SfM points and {len(depth)} of "
-              f"{len(inside) - sfm_count} depth points", flush=True)
+              f"{len(points)} depth points", flush=True)
 
     parser_class.__init__ = __init__
+
+
+def scene_depth_cloud(data_dir):
+    return os.path.join(data_dir, POINT_CLOUD_NAME)
+
+
+def block_depth_cloud(path, image_names, parameters):
+    """A depth_cloud for select_seed_points: the block's own cloud at `path`.
+
+    Merged on first use from the depths of the block's images alone, with the
+    scene cloud's voxel, filter and masks, and rebuilt when those change.
+    """
+    def depth_cloud(data_dir):
+        data_dir = pathlib.Path(data_dir)
+        mask_dir = data_dir / "masks" if masking_enabled(parameters) else None
+        depth_filter = DepthFilter(min_confidence=parameters.depth_min_confidence)
+        settings = {
+            "voxel_factor": parameters.depth_voxel_factor,
+            "depth_filter": depth_filter._asdict(),
+            "mask_dir": None if mask_dir is None else str(mask_dir),
+        }
+        settings_path = pathlib.Path(path).with_suffix(".json")
+        if not (os.path.exists(path) and settings_path.exists()
+                and json.loads(settings_path.read_text()) == settings):
+            write_depth_point_cloud(data_dir, data_dir / "depths", pathlib.Path(path),
+                                    parameters.depth_voxel_factor, mask_dir, depth_filter, image_names)
+            settings_path.write_text(json.dumps(settings, indent=2))
+        return path
+
+    return depth_cloud
 
 
 def guard_depth_loss(losses_module):
@@ -302,7 +331,11 @@ from mapping.depth.depth_maps import (  # noqa: E402
     load_depth_map,
     supervised_depth,
 )
-from mapping.depth.point_cloud import POINT_CLOUD_NAME, read_point_cloud  # noqa: E402
+from mapping.depth.point_cloud import (  # noqa: E402
+    POINT_CLOUD_NAME,
+    read_point_cloud,
+    write_depth_point_cloud,
+)
 from mapping.depth_loss_schedule import schedule_depth_loss  # noqa: E402
 from mapping.file_listing import files_under  # noqa: E402
 from mapping.gsplat_per_image_metrics import record_per_image_metrics  # noqa: E402
@@ -418,7 +451,7 @@ def load_job_parameters():
 original_cli = gsplat.distributed.cli
 
 
-block_region = None
+block = None
 
 
 def cli_with_configuration(function, configuration, verbose=False):
@@ -430,7 +463,7 @@ def cli_with_configuration(function, configuration, verbose=False):
     # simple_trainer's functions and classes are only reachable once
     # runpy has defined them, through the globals of its main.
     record_per_image_metrics(function.__globals__["Runner"])
-    if block_region is not None:
+    if block is not None:
         save_scene_transform(function.__globals__, configuration.result_dir)
     return original_cli(function, configuration, verbose=verbose)
 
@@ -443,9 +476,9 @@ if block_option is not None:
     assert parameters is not None and parameters.strategy == gsplat_pb2.STRATEGY_MCMC, \
         "block training needs STRATEGY_MCMC"
     manifest_path, block_name = block_option.rsplit(":", 1)
-    block, block_index, block_points, block_owners = block_gaussians.load_block(manifest_path, block_name)
+    block, _, _, _ = block_gaussians.load_block(manifest_path, block_name)
     restrict_to_images(Dataset, set(block["training_images"]))
-    block_region = (block_points, block_owners, block_index)
+    block_cloud_path = os.path.join(os.path.dirname(manifest_path), f"{block_name}_{POINT_CLOUD_NAME}")
 strategy_classes = [gsplat.strategy.DefaultStrategy, gsplat.strategy.MCMCStrategy]
 if parameters is not None and parameters.stop_regularization_after_refinement:
     stop_regularization_after_refinement(gsplat.losses, strategy_classes, parameters.refine_stop_iter)
@@ -466,12 +499,17 @@ if training and depth_loss_enabled(parameters):
         schedule_depth_loss(
             gsplat.losses, [gsplat.strategy.DefaultStrategy, gsplat.strategy.MCMCStrategy],
             parameters.depth_lambda_begin, parameters.depth_lambda_final, parameters.refine_stop_iter)
-if training and (parameters.run_depth or block_region is not None):
+if training and (parameters.run_depth or block is not None):
     # MCMC never grows past cap_max, so leave it room to relocate and add.
     maximum_points = (
         int(0.8 * parameters.cap_max) if parameters.strategy == gsplat_pb2.STRATEGY_MCMC else None
     )
-    select_seed_points(Parser, parameters.run_depth, maximum_points, block_region)
+    image_names = None if block is None else set(block["training_images"])
+    depth_cloud = None
+    if parameters.run_depth:
+        depth_cloud = (scene_depth_cloud if block is None
+                       else block_depth_cloud(block_cloud_path, image_names, parameters))
+    select_seed_points(Parser, depth_cloud, maximum_points, image_names)
 capture_scene_transform(Parser)
 export_in_colmap_frame(gsplat)
 runpy.run_path(os.path.join(EXAMPLES_DIR, "simple_trainer.py"), run_name="__main__")

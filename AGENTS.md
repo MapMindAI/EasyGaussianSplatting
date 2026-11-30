@@ -66,7 +66,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── block_partition.py        # Grid, tree, and covisibility-graph training blocks.
 │   ├── block_partition_test.py   # Splits, ownership, and frame assignment.
 │   ├── block_gaussians.py        # Block seed points, and the block merge.
-│   ├── block_gaussians_test.py   # Ownership, expanded regions, seed thinning, and checkpoints.
+│   ├── block_gaussians_test.py   # Ownership, observed points, seed thinning, and checkpoints.
 │   ├── block_stitching.py        # Overlap stitching for the merge; not implemented yet.
 │   ├── block_stitching_test.py   # The pass-through until stitching lands.
 │   ├── mapping_pipeline.py       # The four mapping stages end to end.
