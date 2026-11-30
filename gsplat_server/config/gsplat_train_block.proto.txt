@@ -12,7 +12,7 @@ sh_degree: 0
 packed: false
 
 strategy: STRATEGY_MCMC
-cap_max: 8000000
+cap_max: 10000000
 
 means_lr: 0.00016
 scales_lr: 0.005
