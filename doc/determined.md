@@ -19,6 +19,6 @@ environment:
 ```
 cd /EasyGaussianSplatting
 rm -f gsplat_server/proto/*_pb2*.py
-source scripts/gsplat_env.sh
+source scripts/gsplat/gsplat_env.sh
 bash gsplat_server/proto/build.sh
 ```

@@ -23,8 +23,8 @@ elif [ ! -d "${WORKSPACE_PATH}/sparse" ]; then
 fi
 
 cd "${REPO_ROOT}"
-source scripts/gsplat_env.sh
-source scripts/gsplat_runs.sh
+source scripts/gsplat/gsplat_env.sh
+source scripts/gsplat/gsplat_runs.sh
 export PYTHONPATH="${REPO_ROOT}"
 export PYTORCH_ALLOC_CONF=expandable_segments:True
 

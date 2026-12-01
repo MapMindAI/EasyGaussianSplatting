@@ -19,7 +19,7 @@ PARAMETERS_PATH=${2:-gsplat_server/config/gsplat_train_drone.proto.txt}
 RESULT_DIR=${3:-${WORKSPACE_PATH}/gsplat_output_$(date +%Y%m%d_%H%M%S)}
 echo "Training output: ${RESULT_DIR}"
 
-source scripts/gsplat_env.sh
+source scripts/gsplat/gsplat_env.sh
 export PYTHONPATH="$PWD"
 export PYTORCH_ALLOC_CONF=expandable_segments:True
 
@@ -28,10 +28,10 @@ python3 -c 'import sys; from gsplat_server.parameters import load_parameters, pa
 sys.stdout.write(parameters_to_complete_text(load_parameters(sys.argv[1])))' \
   "${PARAMETERS_PATH}" > "${RESULT_DIR}/cfg.proto.txt"
 
-bash scripts/gsplat_segment.sh "${WORKSPACE_PATH}" "${PARAMETERS_PATH}"
+bash scripts/gsplat/gsplat_segment.sh "${WORKSPACE_PATH}" "${PARAMETERS_PATH}"
 # A --ckpt evaluation reads neither the depth seed nor the depth files.
 if [[ " ${*:4} " != *" --ckpt "* ]]; then
-  bash scripts/gsplat_depth.sh "${WORKSPACE_PATH}" "${PARAMETERS_PATH}"
+  bash scripts/gsplat/gsplat_depth.sh "${WORKSPACE_PATH}" "${PARAMETERS_PATH}"
 fi
 
 python3 mapping/train_gsplat_with_masks.py default \

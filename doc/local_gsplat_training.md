@@ -27,7 +27,7 @@ docker run -it --rm --gpus all --shm-size=8g \
   --mount type=volume,source=easygaussiansplatting-torch-cache,target=/root/.cache/torch \
   ghcr.io/mapmindai/gaussiansplatting:latest \
   bash -lc '
-    source scripts/gsplat_env.sh
+    source scripts/gsplat/gsplat_env.sh
     python3 mapping/triton/segment_people.py \
       "'"${WORKSPACE_PATH}"'/images" "'"${WORKSPACE_PATH}"'/masks"
   '
@@ -49,7 +49,7 @@ docker run -it --rm --gpus all --shm-size=8g \
   --mount type=volume,source=easygaussiansplatting-torch-cache,target=/root/.cache/torch \
   ghcr.io/mapmindai/gaussiansplatting:latest \
   bash -lc '
-    source scripts/gsplat_env.sh
+    source scripts/gsplat/gsplat_env.sh
     export PYTHONPATH="$PWD"
     export PYTORCH_ALLOC_CONF=expandable_segments:True
     python3 mapping/train_gsplat_with_masks.py default \
