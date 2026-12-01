@@ -66,7 +66,8 @@ Inside the container, `scripts/gsplat_train.sh <workspace> [parameters] [result_
 runs segmentation according to `mask_people` and `mask_sky`, then trains into
 `<workspace>/gsplat_output_<YYYYmmdd_HHMMSS>` by default, and saves the resolved
 parameters, defaults included, as `cfg.proto.txt` there, and gsplat's
-COLMAP-to-normalized similarity as `scene_transform.npy`. Existing
+COLMAP-to-normalized similarity as `scene_transform.npy`. It renders no
+trajectory video. Existing
 masks are reused. Both masks are inferred locally.
 Pass the script in place of the `bash -lc '...'` block. If the final PLY is
 2 GiB or larger, or holds over 15M Gaussians, it also bisects it along the
@@ -80,7 +81,7 @@ The named Torch-cache volume preserves downloaded model weights between runs.
 
 To train every workspace (a subfolder holding `sparse/0`) under a folder in
 turn, run `scripts/gsplat_train_workspaces.sh <folder> [--parameters parameters.proto.txt] [--run-name gsplat_output]`.
-Each trains into `<workspace>/<run name>` without a trajectory video; one with a checkpoint there is
+Each trains into `<workspace>/<run name>`; one with a checkpoint there is
 skipped, so running again resumes, and a failure doesn't stop the rest.
 
 Use `easygaussiansplatting:dev` in place of the published image when you built

@@ -2,7 +2,7 @@
 # Container: train a large scene block by block (doc/block_training.md).
 #
 # Usage: scripts/gsplat_train_blocks.sh <workspace> [--max-images N] [--parameters block.proto.txt]
-#                                      [--output-dir DIR] [--evaluate-every N] [--skip-evaluation]
+#                                      [--output-dir DIR] [--evaluate-every N]
 #
 # Generates masks and depths enabled by the parameters (default
 # gsplat_server/config/gsplat_train_block.proto.txt), then partitions sparse/0
@@ -15,28 +15,26 @@
 # scene's test images; each block's run has already evaluated it on its own.
 # No run renders a trajectory video. evaluate_sweep.sh finally evaluates
 # every block and the merged model again on every --evaluate-every-th image
-# (default 8), most of which they trained on, unless --skip-evaluation.
+# (default 8; 0 skips it), most of which they trained on.
 # Results go to <workspace>/block_training_<YYYYmmdd_HHMMSS>. A stage whose
 # output exists is skipped, so passing an earlier run's folder as --output-dir
 # resumes it at the first unfinished block.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-USAGE="usage: $0 <workspace> [--max-images N] [--parameters block.proto.txt] [--output-dir DIR] [--evaluate-every N] [--skip-evaluation]"
+USAGE="usage: $0 <workspace> [--max-images N] [--parameters block.proto.txt] [--output-dir DIR] [--evaluate-every N]"
 WORKSPACE_PATH=${1:?${USAGE}}
 shift
 MAX_IMAGES=4000
 BLOCK_PARAMETERS=gsplat_server/config/gsplat_train_block.proto.txt
 OUTPUT_DIR=${WORKSPACE_PATH}/block_training_$(date +%Y%m%d_%H%M%S)
 EVALUATE_EVERY=8
-SKIP_EVALUATION=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --max-images) MAX_IMAGES=${2:?${USAGE}}; shift ;;
     --parameters) BLOCK_PARAMETERS=${2:?${USAGE}}; shift ;;
     --output-dir) OUTPUT_DIR=${2:?${USAGE}}; shift ;;
     --evaluate-every) EVALUATE_EVERY=${2:?${USAGE}}; shift ;;
-    --skip-evaluation) SKIP_EVALUATION=true ;;
     *) echo "${USAGE}" >&2; exit 1 ;;
   esac
   shift
@@ -66,7 +64,7 @@ STARTED=$(date +%s)
 log "Workspace: ${WORKSPACE_PATH}"
 log "Output: ${OUTPUT_DIR}"
 log "Parameters: ${BLOCK_PARAMETERS}"
-log "Max images per block: ${MAX_IMAGES}; evaluate every: ${EVALUATE_EVERY}; skip evaluation: ${SKIP_EVALUATION}"
+log "Max images per block: ${MAX_IMAGES}; evaluate every: ${EVALUATE_EVERY}"
 
 source scripts/gsplat_env.sh
 source scripts/gsplat_runs.sh
@@ -112,7 +110,7 @@ for BLOCK in ${BLOCKS}; do
     "${BLOCKS_DIR}/${BLOCK}/sparse/0")
   log "[${INDEX}/${BLOCK_COUNT}] ${BLOCK}: training on ${IMAGES} images into ${RESULT_DIR}"
   BLOCK_STARTED=$(date +%s)
-  bash scripts/gsplat_train.sh "${BLOCKS_DIR}/${BLOCK}" "${BLOCK_PARAMETERS}" "${RESULT_DIR}" --disable_video
+  bash scripts/gsplat_train.sh "${BLOCKS_DIR}/${BLOCK}" "${BLOCK_PARAMETERS}" "${RESULT_DIR}"
   log "[${INDEX}/${BLOCK_COUNT}] ${BLOCK}: trained in $(( $(date +%s) - BLOCK_STARTED )) s"
 done
 
@@ -123,12 +121,12 @@ if compgen -G "${MERGED_DIR}/stats/val_step*.json" >/dev/null; then
 else
   log "Evaluating the merged model on the scene's held-out images"
   bash scripts/gsplat_train.sh "${WORKSPACE_PATH}" "${BLOCK_PARAMETERS}" "${MERGED_DIR}" \
-    --ckpt "$(latest_checkpoint "${MERGED_DIR}")" --disable_video
+    --ckpt "$(latest_checkpoint "${MERGED_DIR}")"
 fi
 
 step 7 "Evaluation every ${EVALUATE_EVERY}th image"
-if ${SKIP_EVALUATION}; then
-  log "Skipping, as --skip-evaluation asks"
+if [ "${EVALUATE_EVERY}" -eq 0 ]; then
+  log "Skipping, as --evaluate-every 0 asks"
 else
   INDEX=0
   for BLOCK in ${BLOCKS}; do

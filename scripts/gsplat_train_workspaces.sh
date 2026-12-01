@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Container: train every workspace directly under a folder with gsplat_train.sh,
-# without trajectory videos.
+# Container: train every workspace directly under a folder with gsplat_train.sh.
 #
 # Usage: scripts/gsplat_train_workspaces.sh <folder> [--parameters parameters.proto.txt] [--run-name NAME]
 #
@@ -56,7 +55,7 @@ for WORKSPACE in "${WORKSPACES[@]}"; do
   fi
   log "${PROGRESS}: training into ${RESULT_DIR}"
   RUN_STARTED=$(date +%s)
-  if bash scripts/gsplat_train.sh "${WORKSPACE}" "${PARAMETERS}" "${RESULT_DIR}" --disable_video; then
+  if bash scripts/gsplat_train.sh "${WORKSPACE}" "${PARAMETERS}" "${RESULT_DIR}"; then
     log "${PROGRESS}: trained in $(( $(date +%s) - RUN_STARTED )) s"
   else
     log "${PROGRESS}: FAILED, see ${RESULT_DIR}.log"

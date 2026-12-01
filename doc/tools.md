@@ -313,29 +313,9 @@ a configuration that already recorded evaluation metrics is skipped:
 mapping/benchmark/gsplat_sweep.sh data/panorama path/to/configurations
 ```
 
-`mapping/benchmark/depth_lambda_sweep.sh` runs `scripts/gsplat_train.sh` once
-per depth weight and once without depth, over one parameters file, into
-`<workspace>/depth_lambda_sweep/`. A weight is a constant `depth_lambda_begin`
-(0 keeps only the depth-cloud initialization), or `begin:final`, decreasing
-linearly to `depth_lambda_final` at `refine_stop_iter`. The default is
-`0 0.001 0.003 0.01 0.03 0.1 0.05:0.01 0.1:0.01 0.2:0.01`. Depths are generated
-once; evaluated and failed runs are skipped, as in `gsplat_sweep.sh`:
-
-```
-mapping/benchmark/depth_lambda_sweep.sh data/panorama [parameters.proto.txt] [weight | begin:final ...]
-```
-
-`mapping/benchmark/anisotropy_sweep.sh` does the same per `anisotropy_reg_weight`
-(default `0 0.01 0.03 0.1 0.3 1`), into `<workspace>/anisotropy_sweep/`;
-`max_scale_ratio` comes from the parameters file:
-
-```
-mapping/benchmark/anisotropy_sweep.sh data/panorama [parameters.proto.txt] [weight ...]
-```
-
 `mapping/benchmark/grid_sweep.sh` trains every combination of the values given
 per `JobParameters` field, into `<workspace>/grid_sweep/<field>_<value>__...`,
-without trajectory videos, then runs `evaluate_sweep.sh` below on the sweep at
+with metrics but no render images, then runs `evaluate_sweep.sh` below on the sweep at
 `--evaluate-every` (default 8). This example is 3 × 2 × 2 = 12 runs:
 
 ```
@@ -346,13 +326,17 @@ mapping/benchmark/grid_sweep.sh data/panorama [parameters.proto.txt] [--evaluate
 A repeated field's value joins its entries with `+`, so
 `mcmc_prune_steps=10000+20000,15000` is two runs, one pruning twice. Entries
 append to the base file's, so sweep it over a base without `mcmc_prune_steps`
-(not `gsplat_train_drone.proto.txt`).
+(not `gsplat_train_drone.proto.txt`). A depth weight decreasing to `depth_lambda_final` at
+`refine_stop_iter` is `depth_lambda_begin=0.1 depth_lambda_final=0.01`, and
+`run_depth=false` trains without depth.
 
 `mapping/benchmark/evaluate_sweep.sh` re-evaluates every run of such a sweep,
 or every `gsplat_output_*` run when given the workspace itself, from its final
 checkpoint with another `test_every`, without retraining, into
 `<run>/renders_test_every_<N>/` (`stats/` and the log, no render images),
-skipping runs with no final checkpoint: those that failed or are still training. Besides the averages in
+skipping runs with no final checkpoint: those that failed or are still training.
+A run trained with that `test_every` already has those metrics, so its
+`renders_test_every_<N>/stats` links to its own `stats/`. Besides the averages in
 `stats/val_step<step>.json`, every evaluation, in training too, writes each
 view's PSNR, SSIM, and LPIPS to `stats/val_step<step>_per_image.csv`. Views
 held out by the new `test_every` but not the original were trained on, so their

@@ -15,8 +15,9 @@ start_sweep() {
 }
 
 # Train ${SWEEP_DIR}/<name> from PARAMETERS_FILE with <overrides> appended,
-# unless it was already evaluated or failed before. Further flags go to the trainer.
-# Usage: train_sweep_run <name> <overrides> [trainer flags...]
+# unless it was already evaluated or failed before. Its evaluation writes metrics
+# only: saving each render image takes seconds.
+# Usage: train_sweep_run <name> <overrides>
 train_sweep_run() {
   local name="$1" overrides="$2"
   local run_dir="${SWEEP_DIR}/$1" configuration="${SWEEP_DIR}/$1.proto.txt"
@@ -38,8 +39,8 @@ train_sweep_run() {
 
   echo "=== ${progress} ${name}"
   mkdir -p "${run_dir}"
-  bash "${REPO_ROOT}/scripts/gsplat_train.sh" "${WORKSPACE_PATH}" "${configuration}" "${run_dir}" "${@:3}" \
-    || status=$?
+  bash "${REPO_ROOT}/scripts/gsplat_train.sh" "${WORKSPACE_PATH}" "${configuration}" "${run_dir}" \
+    --skip_render_images || status=$?
   printf 'exit_status %d\nwall_seconds %d\nconfiguration %s\n' \
     "${status}" "$((SECONDS - start_seconds))" "${configuration}" >"${run_dir}/sweep_status.txt"
   if [ "${status}" -ne 0 ]; then

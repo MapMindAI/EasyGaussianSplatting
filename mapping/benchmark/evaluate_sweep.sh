@@ -2,7 +2,8 @@
 # Re-evaluate every training run directly under <runs_dir> (a sweep directory,
 # or a workspace holding gsplat_output_* runs) from its final checkpoint with a
 # new test_every, into <run>/renders_test_every_<N>/ (see doc/tools.md), with
-# metrics only: no render images.
+# metrics only: no render images. A run trained with that test_every links its
+# own stats/ there instead.
 # The workspace defaults to <runs_dir> or its parent. Runs where gsplat_train.sh does.
 set -euo pipefail
 
@@ -50,6 +51,14 @@ for run_dir in "${RUN_DIRS[@]}"; do
   output_dir="${run_dir}renders_test_every_${TEST_EVERY}"
   if compgen -G "${output_dir}/stats/val_step*.json" >/dev/null; then
     echo "=== ${name}: already evaluated, skipping"
+    continue
+  fi
+  # Training already evaluated this split.
+  if grep -qx "test_every: ${TEST_EVERY}" "${run_dir}cfg.proto.txt" \
+      && compgen -G "${run_dir}stats/val_step*.json" >/dev/null; then
+    echo "=== ${name}: trained with test_every ${TEST_EVERY}, linking its stats"
+    mkdir -p "${output_dir}"
+    ln -sfn ../stats "${output_dir}/stats"
     continue
   fi
 

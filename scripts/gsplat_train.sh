@@ -8,7 +8,7 @@
 # generate masks before training, then run_depth generates VGGT-Omega depths for
 # images without one and their merged point cloud. Results default to
 # <workspace>/gsplat_output_<YYYYmmdd_HHMMSS>, with the resolved parameters in
-# cfg.proto.txt. Further flags go to
+# cfg.proto.txt; no trajectory video is rendered. Further flags go to
 # train_gsplat_with_masks.py. A final PLY of 2 GiB or more, or over 15M
 # Gaussians, is also bisected into ply/split/ until every part is under both.
 set -euo pipefail
@@ -40,6 +40,7 @@ python3 mapping/train_gsplat_with_masks.py default \
   --save_ply \
   --antialiased \
   --disable_viewer \
+  --disable_video \
   --result_dir "${RESULT_DIR}" \
   "${@:4}" \
   2>&1 | tee "${RESULT_DIR}.log"
