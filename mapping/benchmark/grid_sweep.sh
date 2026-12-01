@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Train one model per combination of JobParameters values through
-# scripts/gsplat_train.sh, then evaluate every run
+# scripts/gsplat_train.sh, without render images, then evaluate every run
 # at every --evaluate-every-th image (default 8) with evaluate_sweep.sh
 # (see doc/tools.md). Runs where gsplat_train.sh does.
 #

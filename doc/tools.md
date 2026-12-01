@@ -315,7 +315,7 @@ mapping/benchmark/gsplat_sweep.sh data/panorama path/to/configurations
 
 `mapping/benchmark/grid_sweep.sh` trains every combination of the values given
 per `JobParameters` field, into `<workspace>/grid_sweep/<field>_<value>__...`,
-then runs `evaluate_sweep.sh` below on the sweep at
+with metrics but no render images, then runs `evaluate_sweep.sh` below on the sweep at
 `--evaluate-every` (default 8). This example is 3 × 2 × 2 = 12 runs:
 
 ```
