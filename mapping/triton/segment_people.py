@@ -21,8 +21,6 @@ import numpy as np
 from mapping.file_listing import files_under
 
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png")
-# Images per progress log line.
-_LOG_EVERY = 200
 
 
 def dilate(mask, radius):
@@ -149,7 +147,7 @@ def main(arguments=None):
     masked_images = 0
     sky_images = 0
     for blocked_any, sky_any in map_with_progress(
-        segment, pending_image_paths, "Segmented", args.num_threads, _LOG_EVERY
+        segment, pending_image_paths, "Segmenting", args.num_threads
     ):
         masked_images += blocked_any
         sky_images += sky_any

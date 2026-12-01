@@ -39,7 +39,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── matching.py           # Pair selection and LightGlue matching.
 │   │   ├── segment_people.py     # Person and sky masks for the training images.
 │   │   ├── segment_people_test.py # Mask helpers and the sky toggle.
-│   │   └── progress.py           # Thread pool with progress logging.
+│   │   └── progress.py           # Thread pool with a progress bar.
 │   ├── depth/                    # Depth supervision; grouping and scale ported from ArSession.
 │   │   ├── covisibility_groups.py # Groups of frames viewing the same scene.
 │   │   ├── covisibility_groups_test.py # Links and greedy group selection.

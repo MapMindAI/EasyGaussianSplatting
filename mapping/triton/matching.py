@@ -21,8 +21,6 @@ from .extraction import GLOBAL_FEATURES_FILENAME, read_global_features
 from .progress import map_with_progress
 from .clients import LocalFeatures
 
-# Image pairs per progress log line.
-_LOG_EVERY = 1000
 
 # Images whose features are kept in memory while matching. Each image appears
 # in tens of pairs, so re-reading its blobs per pair would dominate the stage;
@@ -177,7 +175,7 @@ def match_features(workspace_path, matcher, selection, num_threads=8):
 
         for pair, matched in zip(
             pairs,
-            map_with_progress(match, pairs, "Matched", num_threads, _LOG_EVERY),
+            map_with_progress(match, pairs, "Matching", num_threads),
             strict=True,
         ):
             if matched is None:

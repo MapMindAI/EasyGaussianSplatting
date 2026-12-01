@@ -14,8 +14,6 @@ from .progress import map_with_progress
 
 GLOBAL_FEATURES_FILENAME = "global_features.npz"
 
-# Images per progress log line.
-_LOG_EVERY = 200
 
 # COLMAP's descriptors table is typed uint8, and float descriptors reach it by
 # byte reinterpretation under one of the learned extractor types -- the only
@@ -71,7 +69,7 @@ def extract_features(workspace_path, local_extractor, global_extractor, num_thre
             )
 
         for image_id, local, global_feature in map_with_progress(
-            extract, images, "Extracted features for", num_threads, _LOG_EVERY
+            extract, images, "Extracting features", num_threads
         ):
             database.write_keypoints(image_id, _keypoints_blob(local.keypoints))
             database.write_descriptors(
