@@ -29,6 +29,21 @@ def make_splats(count):
     })
 
 
+def make_runner_class(tmp_path, strategy):
+    class Runner:
+        def __init__(self):
+            self.splats = make_splats(6)
+            self.optimizers = {name: torch.optim.Adam([value], lr=0.01)
+                               for name, value in self.splats.items()}
+            self.cfg = SimpleNamespace(
+                strategy=strategy, patch_size=None, with_eval3d=False, with_ut=False,
+                camera_model="pinhole", result_dir=str(tmp_path), max_steps=5,
+            )
+            self.world_size, self.device, self.trainset = 1, "cuda", [0]
+
+    return Runner
+
+
 def test_pruning_preserves_adam_and_scene_state_while_mcmc_continues(tmp_path, monkeypatch):
     from gsplat.scene import GaussianScene
     from gsplat.strategy import MCMCStrategy
@@ -37,20 +52,14 @@ def test_pruning_preserves_adam_and_scene_state_while_mcmc_continues(tmp_path, m
     parameters.mcmc_prune_steps.extend([2, 4])
     parameters.mcmc_prune_keep_fraction = 0.5
 
-    class Runner:
+    base = make_runner_class(tmp_path, MCMCStrategy(cap_max=6, noise_lr=0, refine_start_iter=0,
+                                                    refine_every=1, refine_stop_iter=100))
+
+    class Runner(base):
         def __init__(self):
-            self.splats = make_splats(6)
-            self.optimizers = {name: torch.optim.Adam([value], lr=0.01)
-                               for name, value in self.splats.items()}
+            super().__init__()
             self.scene = GaussianScene.from_splats(self.splats, id="test")
             self.scene.signal["row"] = torch.arange(6, device="cuda")
-            self.cfg = SimpleNamespace(
-                strategy=MCMCStrategy(cap_max=6, noise_lr=0, refine_start_iter=0,
-                                      refine_every=1, refine_stop_iter=100),
-                patch_size=None, with_eval3d=False, with_ut=False,
-                camera_model="pinhole", result_dir=str(tmp_path), max_steps=5,
-            )
-            self.world_size, self.device, self.trainset = 1, "cuda", [0]
 
     monkeypatch.setattr(pruning, "score_gaussians",
                         lambda runner, _: np.arange(len(runner.splats["means"])) + 1)
@@ -86,6 +95,23 @@ def test_pruning_preserves_adam_and_scene_state_while_mcmc_continues(tmp_path, m
     assert [(record["iteration"], record["before"], record["after"]) for record in records] == [
         (2, 6, 3), (4, 3, 2),
     ]
+
+
+def test_pruning_can_keep_cap_max(tmp_path, monkeypatch):
+    parameters = load_default_parameters()
+    parameters.mcmc_prune_steps.append(1)
+    parameters.mcmc_prune_keep_fraction = 0.5
+    parameters.mcmc_prune_keep_cap_max = True
+
+    Runner = make_runner_class(tmp_path, SimpleNamespace(cap_max=6, step_post_backward=lambda **_: None))
+    monkeypatch.setattr(pruning, "score_gaussians",
+                        lambda runner, _: np.arange(len(runner.splats["means"])) + 1)
+    pruning.attach_pruning({"Runner": Runner}, parameters)
+    runner = Runner()
+    runner.cfg.strategy.step_post_backward(runner.splats, runner.optimizers, {}, 0, {}, 0.01)
+
+    assert len(runner.splats["means"]) == 3
+    assert runner.cfg.strategy.cap_max == 6
 
 
 @pytest.mark.parametrize("antialiased", [False, True])

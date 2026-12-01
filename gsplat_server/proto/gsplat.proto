@@ -129,6 +129,8 @@ message JobParameters {
   int32 mcmc_prune_scoring_views = 45;
   // Maximum scoring image dimension in pixels.
   int32 mcmc_prune_resolution = 46;
+  // Leave cap_max unchanged after pruning so MCMC can regrow to it.
+  bool mcmc_prune_keep_cap_max = 47;
 
   message Color {
     // Channel intensities in [0, 1].

@@ -92,6 +92,7 @@ min_opacity: 0.01
 mcmc_prune_keep_fraction: 0.9
 mcmc_prune_scoring_views: 32
 mcmc_prune_resolution: 256
+mcmc_prune_keep_cap_max: false
 
 
 # Spherical-harmonic degree for view-dependent colour.
