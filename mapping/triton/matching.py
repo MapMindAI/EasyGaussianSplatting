@@ -8,10 +8,8 @@ only against themselves.
 from __future__ import annotations
 
 import itertools
-import threading
 from collections import defaultdict
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -23,10 +21,6 @@ from .progress import map_with_progress
 from .clients import LocalFeatures
 
 
-# Images whose features are kept in memory while matching. Each image appears
-# in tens of pairs, so re-reading its blobs per pair would dominate the stage;
-# at 512 keypoints x 256 float32 dims this bounds the cache to about 270 MB.
-_FEATURE_CACHE_SIZE = 512
 # Pairs written per database commit.
 _PAIRS_PER_COMMIT = 500
 
@@ -110,9 +104,10 @@ def match_features(workspace_path, matcher, selection, num_threads=8):
     each pair's matches and verified two-view geometry back into it.
 
     Pairs the database already holds a two-view geometry for are left alone, so
-    an interrupted run resumes rather than restarting. Matching and
-    verification run on `num_threads` worker threads; the database is touched
-    under a lock, since COLMAP opens SQLite without one.
+    an interrupted run resumes rather than restarting. The features of every
+    image in a pair are read up front, about 0.5 MB an image; matching and
+    verification then run on `num_threads` worker threads, and only this thread
+    touches the database, since COLMAP opens SQLite without a lock.
 
     Returns the number of pairs written.
     """
@@ -122,7 +117,6 @@ def match_features(workspace_path, matcher, selection, num_threads=8):
 
     from tqdm import tqdm
 
-    database_lock = threading.Lock()
     num_pairs_written = 0
     logging.info(f"Opening {workspace_path / 'database.db'}")
     with pycolmap.Database.open(workspace_path / "database.db") as database:
@@ -136,7 +130,7 @@ def match_features(workspace_path, matcher, selection, num_threads=8):
         # reports only the pairs whose geometry has a usable configuration, so
         # it would miss rows here and the re-write would hit a UNIQUE
         # constraint. One transaction takes SQLite's file lock once rather than
-        # per lookup, which on a network mount is a round trip each.
+        # per read, which on a network mount is a round trip each.
         with pycolmap.DatabaseTransaction(database):
             pairs = [
                 pair for pair in tqdm(selected, desc="Checking for matched pairs")
@@ -149,20 +143,25 @@ def match_features(workspace_path, matcher, selection, num_threads=8):
         cameras = {camera.camera_id: camera for camera in database.read_all_cameras()}
         images = {image.image_id: image for image in database.read_all_images()}
 
-        @lru_cache(maxsize=_FEATURE_CACHE_SIZE)
-        def features_of(image_id):
-            with database_lock:
-                keypoints = database.read_keypoints(image_id)
-                descriptors = database.read_descriptors(image_id).to_float().data
-            return LocalFeatures(
-                keypoints=keypoints[:, :2].astype(np.float64),
-                descriptors=np.asarray(descriptors),
-            )
+        # Read once rather than per pair from the worker threads: on a network
+        # mount an image's read outside a transaction takes over 100 ms.
+        features = {}
+        with pycolmap.DatabaseTransaction(database):
+            for image_id in tqdm(
+                sorted({image_id for pair in pairs for image_id in pair}),
+                desc="Reading features",
+            ):
+                features[image_id] = LocalFeatures(
+                    keypoints=database.read_keypoints(image_id)[:, :2].astype(np.float64),
+                    descriptors=np.asarray(
+                        database.read_descriptors(image_id).to_float().data
+                    ),
+                )
 
         def match(pair):
             image_id1, image_id2 = pair
-            features1 = features_of(image_id1)
-            features2 = features_of(image_id2)
+            features1 = features[image_id1]
+            features2 = features[image_id2]
             camera1 = cameras[images[image_id1].camera_id]
             camera2 = cameras[images[image_id2].camera_id]
             matches = matcher.match(
@@ -186,10 +185,10 @@ def match_features(workspace_path, matcher, selection, num_threads=8):
         results = zip(
             pairs, map_with_progress(match, pairs, "Matching", num_threads), strict=True
         )
-        # Committed in batches: a commit per pair costs a filesystem sync each,
-        # while an interrupted run still resumes from the last batch.
+        # Committed in batches: a commit per pair is a round trip to a network
+        # mount each, while an interrupted run still resumes from the last batch.
         while batch := list(itertools.islice(results, _PAIRS_PER_COMMIT)):
-            with database_lock, pycolmap.DatabaseTransaction(database):
+            with pycolmap.DatabaseTransaction(database):
                 for pair, matched in batch:
                     if matched is None:
                         continue

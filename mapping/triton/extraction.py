@@ -70,8 +70,8 @@ def extract_features(workspace_path, local_extractor, global_extractor, num_thre
                 global_extractor.extract(image_bgr),
             )
 
-        # One commit: per-row commits cost a filesystem sync each, which on a
-        # network mount is slower than the inference. A rerun starts over anyway.
+        # One commit: per-row commits are a round trip each to a network
+        # mount, slower than the inference. A rerun starts over anyway.
         with pycolmap.DatabaseTransaction(database):
             for image_id, local, global_feature in map_with_progress(
                 extract, images, "Extracting features", num_threads
