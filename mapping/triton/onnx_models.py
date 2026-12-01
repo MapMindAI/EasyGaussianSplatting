@@ -13,6 +13,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from pycolmap import logging
 
 from mapping.onnx_session import IMAGENET_MEAN, IMAGENET_STD, onnx_session
 
@@ -22,23 +23,21 @@ MODEL_REPOSITORY_DIR = (
 
 
 @cache
-def _concurrent_runs():
-    """Calls each model runs at once. Four roughly double throughput on an A100,
-    and more gain little; on a GPU under 16 GiB they take turns, since eight at
-    once ran a 4 GiB one out of memory."""
+def _concurrent_gpu_runs():
+    """Calls per model at once on CUDA: 4 on GPUs of 16 GiB or more, else 1."""
     try:
         output = subprocess.run(
             ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
             capture_output=True, text=True, check=True,
         ).stdout
-        return 4 if min(int(line) for line in output.split()) >= 16 * 1024 else 1
+        runs = 4 if min(int(line) for line in output.split()) >= 16 * 1024 else 1
     except (OSError, subprocess.CalledProcessError, ValueError):
-        return 1
+        runs = 1
+    logging.info(f"Running up to {runs} calls at once per ONNX model")
+    return runs
 
 
 class _Model:
-    """One session that runs at most `_concurrent_runs()` calls at once."""
-
     def __init__(self, name):
         model_directory = MODEL_REPOSITORY_DIR / f"{name}_onnx" / "1"
         model_paths = sorted(model_directory.glob("*.onnx"))
@@ -54,7 +53,9 @@ class _Model:
                     "git lfs install && git lfs pull"
                 )
         self._session = onnx_session(model_paths[0])
-        self._slots = threading.BoundedSemaphore(_concurrent_runs())
+        # On the CPU each call already uses every core.
+        on_gpu = self._session.get_providers()[0] == "CUDAExecutionProvider"
+        self._slots = threading.BoundedSemaphore(_concurrent_gpu_runs() if on_gpu else 1)
         self.input_shape = self._session.get_inputs()[0].shape
 
     def run(self, output_names, inputs):
