@@ -50,10 +50,12 @@ def extract_features(workspace_path, local_extractor, global_extractor, num_thre
     image_ids = []
     global_features = []
 
+    logging.info(f"Opening {workspace_path / 'database.db'}")
     with pycolmap.Database.open(workspace_path / "database.db") as database:
         images = database.read_all_images()
         # Every image is re-extracted, so drop whatever a previous run left:
         # writing a second row for an image the tables already hold would fail.
+        logging.info(f"Clearing previous features for {len(images)} images")
         database.clear_keypoints()
         database.clear_descriptors()
 
@@ -85,6 +87,8 @@ def extract_features(workspace_path, local_extractor, global_extractor, num_thre
                 )
                 image_ids.append(image_id)
                 global_features.append(global_feature)
+            logging.info("Committing features to the database")
+        logging.info("Closing the database")
 
     np.savez(
         global_features_path,

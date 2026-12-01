@@ -120,9 +120,13 @@ def match_features(workspace_path, matcher, selection, num_threads=8):
     two_view_geometry_options = pycolmap.TwoViewGeometryOptions()
     logging.info(f"Matching settings: num_threads={num_threads}, {selection}")
 
+    from tqdm import tqdm
+
     database_lock = threading.Lock()
     num_pairs_written = 0
+    logging.info(f"Opening {workspace_path / 'database.db'}")
     with pycolmap.Database.open(workspace_path / "database.db") as database:
+        logging.info("Selecting pairs")
         selected = select_pairs(
             database,
             read_global_features(workspace_path / GLOBAL_FEATURES_FILENAME),
@@ -131,14 +135,17 @@ def match_features(workspace_path, matcher, selection, num_threads=8):
         # Per pair rather than one bulk read: read_two_view_geometry_num_inliers
         # reports only the pairs whose geometry has a usable configuration, so
         # it would miss rows here and the re-write would hit a UNIQUE
-        # constraint. These lookups are indexed and cost well under a second.
-        pairs = [
-            pair for pair in selected if not database.exists_two_view_geometry(*pair)
-        ]
-        if len(pairs) != len(selected):
-            logging.info(f"{len(selected) - len(pairs)} pairs already matched, "
-                         f"matching the remaining {len(pairs)}")
+        # constraint. One transaction takes SQLite's file lock once rather than
+        # per lookup, which on a network mount is a round trip each.
+        with pycolmap.DatabaseTransaction(database):
+            pairs = [
+                pair for pair in tqdm(selected, desc="Checking for matched pairs")
+                if not database.exists_two_view_geometry(*pair)
+            ]
+        logging.info(f"{len(selected) - len(pairs)} pairs already matched, "
+                     f"{len(pairs)} to match")
 
+        logging.info("Reading cameras and images")
         cameras = {camera.camera_id: camera for camera in database.read_all_cameras()}
         images = {image.image_id: image for image in database.read_all_images()}
 
@@ -190,6 +197,7 @@ def match_features(workspace_path, matcher, selection, num_threads=8):
                     database.write_matches(*pair, matches)
                     database.write_two_view_geometry(*pair, two_view_geometry)
                     num_pairs_written += 1
+        logging.info("Closing the database")
 
     logging.info(f"Wrote matches for {num_pairs_written} of {len(pairs)} pairs")
     return num_pairs_written

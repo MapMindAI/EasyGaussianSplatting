@@ -239,14 +239,17 @@ def run_pipeline(workspace_path, triton_url, selection, frame_rate=2.0,
     video_paths = discover_videos(workspace_path)
     if not video_paths:
         raise RuntimeError(f"No MP4 videos found under {workspace_path}")
+    logging.info(f"Stage 1/4: cube-map database from {len(video_paths)} videos")
     videos = build_database(video_paths, workspace_path, frame_rate, face_size, faces)
 
+    logging.info("Reading GPS tracks")
     track = read_capture_tracks(workspace_path, videos, faces)
     if track is not None:
         gps.write_pose_priors(workspace_path / "database.db", track, None)
 
     # Skipped in the caller rather than in extract_features, so a finished
     # workspace never opens a connection to the inference server.
+    logging.info("Stage 2/4: feature extraction")
     if (workspace_path / GLOBAL_FEATURES_FILENAME).exists():
         logging.info("Global-descriptor sidecar already exists, skipping extraction")
     else:
@@ -257,6 +260,7 @@ def run_pipeline(workspace_path, triton_url, selection, frame_rate=2.0,
             num_threads,
         )
 
+    logging.info("Stage 3/4: matching")
     match_features(
         workspace_path,
         FeatureMatcher(triton_url, match_threshold),
@@ -268,6 +272,7 @@ def run_pipeline(workspace_path, triton_url, selection, frame_rate=2.0,
     # where levelling and GPS alignment happen, so a rerun has to redo it for a
     # changed track or a changed alignment to reach the saved model.
     source = ", ".join(map(str, track.sources)) if track is not None else None
+    logging.info("Stage 4/4: global mapping")
     run_global_mapping(workspace_path, track, None, source)
     return workspace_path / "sparse" / "0"
 
