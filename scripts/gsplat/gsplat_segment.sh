@@ -2,7 +2,7 @@
 # Container: generate training masks in the active gsplat environment.
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 if [ ! -f gsplat_server/proto/gsplat_pb2.py ]; then
   bash gsplat_server/proto/build.sh

@@ -4,7 +4,7 @@
 # depth files are kept and only missing images are predicted.
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 WORKSPACE_PATH=${1:?usage: $0 <workspace> <parameters.proto.txt> [generate_depth flags...]}
 PARAMETERS_PATH=${2:?parameters file required}
 

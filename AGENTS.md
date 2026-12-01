@@ -96,15 +96,18 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   └── train_gsplat_with_masks.py # simple_trainer entrypoint; reads JobParameters.
 ├── scripts/
 │   ├── run_pipeline.sh           # Host: the whole pipeline in one `docker run`.
-│   ├── insta360_run_stitch.sh    # Host: stitching on its own.
-│   ├── insta360_stitch_video.sh  # Container: Insta360 capture to panorama video.
 │   ├── docker_common.sh          # Shared helpers for the host-side scripts.
 │   ├── gsplat_env.sh             # Container: activate the gsplat conda env.
-│   ├── gsplat_runs.sh            # Helpers: a run's final checkpoint and its scores.
-│   ├── gsplat_depth.sh           # Container: VGGT-Omega depths when run_depth is set.
 │   ├── gsplat_train.sh           # Container: train a splat from a workspace.
 │   ├── gsplat_train_blocks.sh    # Container: partition, blocks, merge.
-│   └── gsplat_train_workspaces.sh # Container: gsplat_train.sh on every workspace under a folder.
+│   ├── gsplat_train_workspaces.sh # Container: gsplat_train.sh on every workspace under a folder.
+│   ├── insta360/
+│   │   ├── insta360_run_stitch.sh   # Host: stitching on its own.
+│   │   └── insta360_stitch_video.sh # Container: Insta360 capture to panorama video.
+│   └── gsplat/
+│       ├── gsplat_runs.sh        # Helpers: a run's final checkpoint and its scores.
+│       ├── gsplat_segment.sh     # Container: person and sky masks when the parameters ask.
+│       └── gsplat_depth.sh       # Container: VGGT-Omega depths when run_depth is set.
 ├── third_party/
 │   ├── gsplat/                   # gsplat submodule the training stage uses.
 │   ├── colmap/                   # COLMAP source the Jetson image builds from.

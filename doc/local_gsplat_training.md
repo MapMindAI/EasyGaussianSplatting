@@ -62,7 +62,7 @@ docker run -it --rm --gpus all --shm-size=8g \
   '
 ```
 
-Inside the container, `scripts/gsplat_train.sh <workspace> [parameters] [result_dir]`
+Inside the container, `scripts/gsplat_train.sh <workspace> [parameters] [result_dir] [field=value...]`
 runs segmentation according to `mask_people` and `mask_sky`, then trains into
 `<workspace>/gsplat_output_<YYYYmmdd_HHMMSS>` by default, and saves the resolved
 parameters, defaults included, as `cfg.proto.txt` there, and gsplat's
@@ -97,6 +97,14 @@ only needs the values it changes:
 iterations: 5000
 cap_max: 250000
 sh_degree: 0
+```
+
+`scripts/gsplat_train.sh` also takes `field=value` arguments that replace
+single fields of its parameters file, with values in text format:
+
+```bash
+scripts/gsplat_train.sh <workspace> gsplat_server/config/gsplat_train_drone.proto.txt \
+  iterations=7000 strategy=STRATEGY_DEFAULT mcmc_prune_steps=[]
 ```
 
 With MCMC, `min_opacity` relocates Gaussians at or below the threshold during

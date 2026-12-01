@@ -39,7 +39,7 @@ A stage whose output exists is skipped, so passing an earlier run's folder as
 
 Before partitioning, the script generates masks enabled by `mask_people` or
 `mask_sky` in the block parameters, then VGGT-Omega depths when they set
-`run_depth` (`scripts/gsplat_depth.sh --skip-point-cloud`: each block merges
+`run_depth` (`scripts/gsplat/gsplat_depth.sh --skip-point-cloud`: each block merges
 its own cloud), reusing existing ones. Segmentation or depth errors stop the run before
 partitioning or training.
 

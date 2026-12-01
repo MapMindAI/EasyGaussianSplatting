@@ -11,7 +11,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-source scripts/gsplat_runs.sh
+source scripts/gsplat/gsplat_runs.sh
 USAGE="usage: $0 <folder> [--parameters parameters.proto.txt] [--run-name NAME]"
 FOLDER=${1:?${USAGE}}
 shift

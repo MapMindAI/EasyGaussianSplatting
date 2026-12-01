@@ -49,7 +49,7 @@ export PYTHONPATH="${PWD}${PYTHONPATH:+:${PYTHONPATH}}"
 source scripts/gsplat_env.sh
 
 # --- 1. Stitch the capture into an equirectangular video --------------------
-bash scripts/insta360_stitch_video.sh "${INPUT_INSV}" "${OUTPUT_VIDEO}" "${OUTPUT_SIZE}"
+bash scripts/insta360/insta360_stitch_video.sh "${INPUT_INSV}" "${OUTPUT_VIDEO}" "${OUTPUT_SIZE}"
 
 # --- 2. Reconstruct it as a cube-map rig ------------------------------------
 MAPPING_ARGUMENTS=(--triton-url "${TRITON_URL}")
@@ -61,7 +61,7 @@ python3 -m mapping.mapping_pipeline \
   "${MAPPING_ARGUMENTS[@]}"
 
 # --- 3. Mask out people and sky, then train --------------------------------
-bash scripts/gsplat_segment.sh "${RECONSTRUCTION_DIR}" "${PARAMETERS_FILE}"
+bash scripts/gsplat/gsplat_segment.sh "${RECONSTRUCTION_DIR}" "${PARAMETERS_FILE}"
 
 export PYTORCH_ALLOC_CONF="${PYTORCH_ALLOC_CONF:-expandable_segments:True}"
 python3 mapping/train_gsplat_with_masks.py default \

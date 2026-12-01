@@ -64,7 +64,7 @@ script keeps downloaded PyTorch model weights in the persistent Docker volume
 Existing person-segmentation masks are reused on later runs.
 
 To stitch without reconstructing,
-`scripts/insta360_run_stitch.sh <workspace>` stitches every INSV under that
+`scripts/insta360/insta360_run_stitch.sh <workspace>` stitches every INSV under that
 workspace; see [doc/tools.md](doc/tools.md).
 For DJI panorama footage, export the OSV as an MP4 and keep its SRT beside it.
 
@@ -117,7 +117,7 @@ For direct local training from a completed COLMAP workspace, see
 ## Reconstructing a capture
 
 1. [Prepare the mapping workspace](doc/tools.md): run
-   `scripts/insta360_run_stitch.sh ${WORKSPACE_PATH}` for Insta360, or export
+   `scripts/insta360/insta360_run_stitch.sh ${WORKSPACE_PATH}` for Insta360, or export
    DJI OSV to a panorama MP4 beside its SRT.
 2. [Mapping a panorama capture](doc/panorama_mapping.md).
 

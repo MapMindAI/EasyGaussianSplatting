@@ -67,7 +67,7 @@ log "Parameters: ${BLOCK_PARAMETERS}"
 log "Max images per block: ${MAX_IMAGES}; evaluate every: ${EVALUATE_EVERY}"
 
 source scripts/gsplat_env.sh
-source scripts/gsplat_runs.sh
+source scripts/gsplat/gsplat_runs.sh
 export PYTHONPATH="$PWD"
 
 # The scene's test images, held out of every block.
@@ -76,11 +76,11 @@ print(load_parameters(sys.argv[1]).test_every)' "${BLOCK_PARAMETERS}")
 log "Held-out test images: every ${TEST_EVERY}th"
 
 step 1 "Masks"
-bash scripts/gsplat_segment.sh "${WORKSPACE_PATH}" "${BLOCK_PARAMETERS}"
+bash scripts/gsplat/gsplat_segment.sh "${WORKSPACE_PATH}" "${BLOCK_PARAMETERS}"
 
 step 2 "Depths"
 # Each block merges its own depth cloud, so the scene needs only the depths.
-bash scripts/gsplat_depth.sh "${WORKSPACE_PATH}" "${BLOCK_PARAMETERS}" --skip-point-cloud
+bash scripts/gsplat/gsplat_depth.sh "${WORKSPACE_PATH}" "${BLOCK_PARAMETERS}" --skip-point-cloud
 
 step 3 "Partition"
 if [ -f "${MANIFEST}" ]; then

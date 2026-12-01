@@ -29,6 +29,21 @@ def load_parameters(path):
     return parameters
 
 
+def apply_overrides(parameters, overrides):
+    """Replace fields with `field=value` strings, each value in text format.
+
+    Each named field is cleared first, so a repeated field is replaced rather
+    than appended to.
+    """
+    names_and_values = [override.split("=", 1) for override in overrides]
+    for name, _ in names_and_values:
+        parameters.ClearField(name)
+    text_format.Merge(
+        "\n".join(f"{name}: {value}" for name, value in names_and_values), parameters
+    )
+    return parameters
+
+
 def parameters_from_dict(data):
     parameters = gsplat_pb2.JobParameters()
     json_format.ParseDict(data, parameters)
