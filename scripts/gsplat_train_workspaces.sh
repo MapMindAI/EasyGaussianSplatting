@@ -5,13 +5,14 @@
 # Usage: scripts/gsplat_train_workspaces.sh <folder> [--parameters parameters.proto.txt] [--run-name NAME]
 #
 # A workspace is a subfolder holding sparse/0. Each trains with the parameters
-# (default gsplat_server/config/gsplat_train_drone.proto.txt, as gsplat_train.sh)
+# (default gsplat_server/config/gsplat_train_atlas.proto.txt)
 # into <workspace>/<run name> (default gsplat_output). A workspace whose run
 # already has a checkpoint is skipped, so running again resumes; one that fails
 # is reported and the rest still train.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+source scripts/gsplat_runs.sh
 USAGE="usage: $0 <folder> [--parameters parameters.proto.txt] [--run-name NAME]"
 FOLDER=${1:?${USAGE}}
 shift
@@ -49,8 +50,7 @@ for WORKSPACE in "${WORKSPACES[@]}"; do
   INDEX=$((INDEX + 1))
   PROGRESS="[${INDEX}/${#WORKSPACES[@]}] $(basename "${WORKSPACE}")"
   RESULT_DIR=${WORKSPACE}/${RUN_NAME}
-  # Checkpoints are only written at the last step, so one means the run finished.
-  if compgen -G "${RESULT_DIR}/ckpts/ckpt_*_rank0.pt" >/dev/null; then
+  if [ -n "$(latest_checkpoint "${RESULT_DIR}")" ]; then
     log "${PROGRESS}: already trained, skipping (${RESULT_DIR})"
     continue
   fi
@@ -65,13 +65,12 @@ for WORKSPACE in "${WORKSPACES[@]}"; do
 done
 
 log "=== Finished in $(( $(date +%s) - STARTED )) s. Scores (PSNR / SSIM / LPIPS):"
+STATS=()
 for WORKSPACE in "${WORKSPACES[@]}"; do
-  for STATS in "${WORKSPACE}/${RUN_NAME}"/stats/val_step*.json; do
-    [ -f "${STATS}" ] || continue
-    SCORES=$(python3 -c 'import json, sys
-print("{psnr:.2f} / {ssim:.3f} / {lpips:.3f}".format(**json.load(open(sys.argv[1]))))' "${STATS}")
-    log "  ${SCORES}  ${STATS}"
-  done
+  STATS+=("${WORKSPACE}/${RUN_NAME}"/stats/val_step*.json)
+done
+print_scores "${STATS[@]}" | while read -r SCORES; do
+  log "  ${SCORES}"
 done
 if [ ${#FAILED[@]} -gt 0 ]; then
   log "${#FAILED[@]} failed: ${FAILED[*]}"

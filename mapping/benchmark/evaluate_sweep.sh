@@ -23,6 +23,7 @@ fi
 
 cd "${REPO_ROOT}"
 source scripts/gsplat_env.sh
+source scripts/gsplat_runs.sh
 export PYTHONPATH="${REPO_ROOT}"
 export PYTORCH_ALLOC_CONF=expandable_segments:True
 
@@ -37,8 +38,7 @@ index=0
 for run_dir in "${RUN_DIRS[@]}"; do
   index=$((index + 1))
   name="[${index}/${#RUN_DIRS[@]}] $(basename "${run_dir}")"
-  # The checkpoint is saved only at the last step, so this skips runs that failed or are still training.
-  checkpoint="$(ls -v "${run_dir}"ckpts/ckpt_*_rank0.pt 2>/dev/null | tail -n 1 || true)"
+  checkpoint="$(latest_checkpoint "${run_dir}")"
   if [ -z "${checkpoint}" ]; then
     echo "=== ${name}: failed or unfinished, skipping"
     continue

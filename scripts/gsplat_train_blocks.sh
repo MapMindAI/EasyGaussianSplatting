@@ -62,11 +62,6 @@ step() {
   log "=== Step $1/${STEPS}: $2"
 }
 
-# Checkpoints are only written at the last step, so one means the run finished.
-latest_checkpoint() {
-  ls -v "$1"/ckpts/ckpt_*_rank0.pt 2>/dev/null | tail -n 1
-}
-
 STARTED=$(date +%s)
 log "Workspace: ${WORKSPACE_PATH}"
 log "Output: ${OUTPUT_DIR}"
@@ -74,6 +69,7 @@ log "Parameters: ${BLOCK_PARAMETERS}"
 log "Max images per block: ${MAX_IMAGES}; evaluate every: ${EVALUATE_EVERY}; skip evaluation: ${SKIP_EVALUATION}"
 
 source scripts/gsplat_env.sh
+source scripts/gsplat_runs.sh
 export PYTHONPATH="$PWD"
 
 # The scene's test images, held out of every block.
@@ -147,11 +143,8 @@ fi
 log "Done in $(( $(date +%s) - STEP_STARTED )) s"
 
 log "=== Finished in $(( $(date +%s) - STARTED )) s. Scores (PSNR / SSIM / LPIPS):"
-for STATS in "${BLOCKS_DIR}"/*/"${RUN_NAME}"/stats/val_step*.json "${MERGED_DIR}"/stats/val_step*.json \
-    "${BLOCKS_DIR}"/*/"${RUN_NAME}"/renders_test_every_"${EVALUATE_EVERY}"/stats/val_step*.json \
-    "${MERGED_DIR}"/renders_test_every_"${EVALUATE_EVERY}"/stats/val_step*.json; do
-  [ -f "${STATS}" ] || continue
-  SCORES=$(python3 -c 'import json, sys
-print("{psnr:.2f} / {ssim:.3f} / {lpips:.3f}".format(**json.load(open(sys.argv[1]))))' "${STATS}")
-  log "  ${SCORES}  ${STATS#"${OUTPUT_DIR}"/}"
+(cd "${OUTPUT_DIR}" && print_scores blocks/*/"${RUN_NAME}"/stats/val_step*.json merged/stats/val_step*.json \
+  blocks/*/"${RUN_NAME}"/renders_test_every_"${EVALUATE_EVERY}"/stats/val_step*.json \
+  merged/renders_test_every_"${EVALUATE_EVERY}"/stats/val_step*.json) | while read -r SCORES; do
+  log "  ${SCORES}"
 done

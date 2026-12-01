@@ -351,9 +351,8 @@ append to the base file's, so sweep it over a base without `mcmc_prune_steps`
 `mapping/benchmark/evaluate_sweep.sh` re-evaluates every run of such a sweep,
 or every `gsplat_output_*` run when given the workspace itself, from its final
 checkpoint with another `test_every`, without retraining, into
-`<run>/renders_test_every_<N>/` (`stats/` and the log; saving each render
-image would take seconds per view), skipping
-runs with no final checkpoint: those that failed or are still training. Besides the averages in
+`<run>/renders_test_every_<N>/` (`stats/` and the log, no render images),
+skipping runs with no final checkpoint: those that failed or are still training. Besides the averages in
 `stats/val_step<step>.json`, every evaluation, in training too, writes each
 view's PSNR, SSIM, and LPIPS to `stats/val_step<step>_per_image.csv`. Views
 held out by the new `test_every` but not the original were trained on, so their
