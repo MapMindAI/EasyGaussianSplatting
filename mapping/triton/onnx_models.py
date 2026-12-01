@@ -6,7 +6,9 @@ The same ONNX models EasyTensorRT's Triton server serves, read from its
 """
 from __future__ import annotations
 
+import subprocess
 import threading
+from functools import cache
 from pathlib import Path
 
 import cv2
@@ -19,9 +21,23 @@ MODEL_REPOSITORY_DIR = (
 )
 
 
+@cache
+def _concurrent_runs():
+    """Calls each model runs at once. Four roughly double throughput on an A100,
+    and more gain little; on a GPU under 16 GiB they take turns, since eight at
+    once ran a 4 GiB one out of memory."""
+    try:
+        output = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, check=True,
+        ).stdout
+        return 4 if min(int(line) for line in output.split()) >= 16 * 1024 else 1
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return 1
+
+
 class _Model:
-    """One session whose runs take turns: the extraction and matching threads
-    running it at once exhaust a small GPU's memory, for no gain in throughput."""
+    """One session that runs at most `_concurrent_runs()` calls at once."""
 
     def __init__(self, name):
         model_directory = MODEL_REPOSITORY_DIR / f"{name}_onnx" / "1"
@@ -38,11 +54,11 @@ class _Model:
                     "git lfs install && git lfs pull"
                 )
         self._session = onnx_session(model_paths[0])
-        self._lock = threading.Lock()
+        self._slots = threading.BoundedSemaphore(_concurrent_runs())
         self.input_shape = self._session.get_inputs()[0].shape
 
     def run(self, output_names, inputs):
-        with self._lock:
+        with self._slots:
             return self._session.run(output_names, inputs)
 
 
