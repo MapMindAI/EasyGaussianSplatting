@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Train one model per combination of JobParameters values through
-# scripts/gsplat_train.sh, without trajectory videos, then evaluate every run
+# scripts/gsplat_train.sh, then evaluate every run
 # at every --evaluate-every-th image (default 8) with evaluate_sweep.sh
 # (see doc/tools.md). Runs where gsplat_train.sh does.
 #
@@ -49,7 +49,7 @@ done
 train_combinations() {
   local index="$1" name="$2" overrides="$3"
   if [ "${index}" -eq "${#AXES[@]}" ]; then
-    train_sweep_run "${name}" "${overrides}" --disable_video
+    train_sweep_run "${name}" "${overrides}"
     return
   fi
   local field="${AXES[index]%%=*}" values value
