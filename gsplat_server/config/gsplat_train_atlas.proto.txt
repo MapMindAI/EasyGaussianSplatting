@@ -21,6 +21,7 @@ quats_lr: 0.001
 
 mcmc_prune_keep_fraction: 0.9
 mcmc_prune_steps: [5000, 15000]
+mcmc_prune_keep_cap_max: true
 
 # Generate masks before training when none are supplied.
 # Mask R-CNN masks people; U²-Net (models/skyseg.onnx) masks sky.

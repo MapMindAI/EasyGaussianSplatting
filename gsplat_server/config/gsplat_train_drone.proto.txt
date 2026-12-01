@@ -28,10 +28,11 @@ strategy: STRATEGY_MCMC
 cap_max: 20000000
 # MCMC only: relocate Gaussians at or below this opacity during refinement.
 min_opacity: 0.01
-# Keep the most significant 90% at each step and lower cap_max to match
-# (20M -> 16.2M). At the same final count, this beat training directly at that
-# cap_max in PSNR and SSIM (wiki: Benchmark - MCMC Significance Pruning).
+# Keep the most significant 90% at each step, then let MCMC regrow to cap_max.
+# Lowering cap_max to match instead (20M -> 16.2M) beat training directly at
+# that cap_max in PSNR and SSIM (wiki: Benchmark - MCMC Significance Pruning).
 mcmc_prune_steps: [15000, 25000]
+mcmc_prune_keep_cap_max: true
 
 # Spherical-harmonic degree for view-dependent colour.
 sh_degree: 0
