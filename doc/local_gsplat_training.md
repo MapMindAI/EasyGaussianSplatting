@@ -124,12 +124,14 @@ mcmc_prune_steps: 9000
 mcmc_prune_keep_fraction: 0.8
 mcmc_prune_scoring_views: 32
 mcmc_prune_resolution: 256
+mcmc_prune_keep_cap_max: false
 ```
 
 Steps count completed optimizer updates from 1; they must increase and precede
 the final iteration. The default step list is empty, disabling pruning. Each
-event retains a fraction of the current population and lowers `cap_max` to
-prevent regrowth; MCMC relocation and noise continue under their existing settings.
+event retains a fraction of the current population and, unless
+`mcmc_prune_keep_cap_max` is set, lowers `cap_max` to prevent regrowth; MCMC
+relocation and noise continue under their existing settings.
 
 Scoring renders evenly sampled training cameras, with the masks training uses, at most
 `mcmc_prune_resolution` on the longest side. The score is

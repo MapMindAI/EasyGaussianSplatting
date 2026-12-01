@@ -19,13 +19,15 @@ def test_pruning_is_disabled_by_default():
 
 def test_pruning_settings_survive_parameter_loading(tmp_path):
     path = tmp_path / "pruning.proto.txt"
-    path.write_text("mcmc_prune_steps: 1000\nmcmc_prune_steps: 2000\nmcmc_prune_keep_fraction: 0.6\n")
+    path.write_text("mcmc_prune_steps: 1000\nmcmc_prune_steps: 2000\nmcmc_prune_keep_fraction: 0.6\n"
+                    "mcmc_prune_keep_cap_max: true\n")
     parameters = load_parameters(path)
     validate_pruning(parameters)
     assert list(parameters.mcmc_prune_steps) == [1000, 2000]
     assert parameters.mcmc_prune_keep_fraction == pytest.approx(0.6)
     assert parameters.mcmc_prune_scoring_views == 32
     assert parameters.mcmc_prune_resolution == 256
+    assert parameters.mcmc_prune_keep_cap_max
 
 
 @pytest.mark.parametrize("steps", [[0], [-1], [30000], [2000, 1000], [1000, 1000]])

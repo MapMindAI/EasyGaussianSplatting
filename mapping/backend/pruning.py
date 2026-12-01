@@ -182,7 +182,8 @@ def attach_pruning(trainer, parameters):
             # MCMC's state contains a shared binomial table, not per-Gaussian rows.
             remove(params, optimizers, {}, mask, scene=scene)
             after = len(params["means"])
-            configuration.strategy.cap_max = min(configuration.strategy.cap_max, after)
+            if not parameters.mcmc_prune_keep_cap_max:
+                configuration.strategy.cap_max = min(configuration.strategy.cap_max, after)
             line = json.dumps({"iteration": step + 1, "before": len(scores), "after": after,
                                "cap_max": configuration.strategy.cap_max, "scoring_views": scoring_views,
                                "resolution": parameters.mcmc_prune_resolution,
