@@ -49,7 +49,7 @@ sidecar is written, and matching skips the pairs the database already holds a
 two-view geometry for. Global mapping always reruns, overwriting `sparse/`: it
 is the cheap stage, and it is where levelling and GPS alignment happen, so
 skipping it would leave a changed track or a changed alignment out of the saved
-model. Database creation logs progress every 20% for each video. A changed
+model. Database creation shows a progress bar for each video. A changed
 sample count rebuilds the database and global-descriptor sidecar; stages 2 and
 3 otherwise write into the same `database.db` that stage 1 builds.
 
