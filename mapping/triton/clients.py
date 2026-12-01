@@ -1,9 +1,10 @@
-"""SuperPoint, LightGlue, SALAD, and DA3 clients backed by a Triton server.
+"""SuperPoint, LightGlue, SALAD, and DA3 clients, on Triton or in-process.
 
 Thin adapters over the clients vendored in
 `third_party/EasyTensorRT/triton_client`, which import each other by bare
 module name, so that directory goes on `sys.path` instead of being imported as
-a package. The adapters normalize away the batch axis and the fixed-size
+a package. Given no Triton URL, the feature adapters run the same ONNX models
+in-process (`onnx_models.py`). The adapters normalize away the batch axis and the fixed-size
 keypoint blocks the exported graphs use, so callers only ever see the
 detections an image actually has.
 """
@@ -26,10 +27,7 @@ if not (_TRITON_CLIENT_DIR / "superpoint.py").is_file():
 if str(_TRITON_CLIENT_DIR) not in sys.path:
     sys.path.insert(0, str(_TRITON_CLIENT_DIR))
 
-from depthanything3 import DepthAnything3  # noqa: E402
-from lightglue import LightGlue  # noqa: E402
-from salad import SaladClient  # noqa: E402
-from superpoint import SuperPoint  # noqa: E402
+from . import onnx_models  # noqa: E402
 
 # LightGlue's exported graph takes a fixed-size keypoint block per image (see
 # third_party/EasyTensorRT/model_repository*/lightglue_*/config.pbtxt). Nothing
@@ -61,9 +59,14 @@ def _without_batch_axis(array, ndim):
 
 
 class LocalFeatureExtractor:
-    """SuperPoint keypoints and descriptors."""
+    """SuperPoint keypoints and descriptors, on Triton at `triton_url` or else ONNX Runtime."""
 
     def __init__(self, triton_url, keypoint_threshold=0.015, model_version="1"):
+        if not triton_url:
+            self._client = onnx_models.SuperPoint(DETECTOR_MAX_IMAGE_SIZE, keypoint_threshold)
+            return
+        from superpoint import SuperPoint
+
         self._client = SuperPoint(
             triton_url,
             model_version=model_version,
@@ -86,9 +89,15 @@ class LocalFeatureExtractor:
 
 
 class GlobalFeatureExtractor:
-    """One SALAD place-recognition descriptor per image."""
+    """One SALAD place-recognition descriptor per image, on Triton at
+    `triton_url` or else ONNX Runtime."""
 
     def __init__(self, triton_url, model_version="1"):
+        if not triton_url:
+            self._client = onnx_models.Salad()
+            return
+        from salad import SaladClient
+
         self._client = SaladClient(triton_url=triton_url, model_version=model_version)
 
     def extract(self, image_bgr) -> np.ndarray:
@@ -96,9 +105,15 @@ class GlobalFeatureExtractor:
 
 
 class FeatureMatcher:
-    """LightGlue matches between two images' local features."""
+    """LightGlue matches between two images' local features, on Triton at
+    `triton_url` or else ONNX Runtime."""
 
     def __init__(self, triton_url, match_threshold=0.2, model_version="1"):
+        if not triton_url:
+            self._client = onnx_models.LightGlue(match_threshold)
+            return
+        from lightglue import LightGlue
+
         self._client = LightGlue(
             triton_url, model_version=model_version, match_thresh=match_threshold
         )
@@ -138,6 +153,8 @@ class DepthEstimator:
     """Depth for a fixed-size group of views, via the Triton Depth Anything 3 model."""
 
     def __init__(self, triton_url, expected_num_images, model_version="1"):
+        from depthanything3 import DepthAnything3
+
         self._client = DepthAnything3(
             triton_url=triton_url,
             model_version=model_version,

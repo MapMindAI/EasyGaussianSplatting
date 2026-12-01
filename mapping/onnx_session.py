@@ -1,5 +1,10 @@
 """ONNX Runtime sessions for the locally run models."""
 
+import numpy as np
+
+IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+
 
 def onnx_session(model_path, options=None):
     """A session over `model_path` on CUDA when ONNX Runtime has it, else the CPU."""

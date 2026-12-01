@@ -10,11 +10,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from mapping.onnx_session import onnx_session
+from mapping.onnx_session import IMAGENET_MEAN, IMAGENET_STD, onnx_session
 
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "skyseg.onnx"
-IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
-IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 # Sky probability above which a pixel is sky.
 SKY_THRESHOLD = 0.5
 

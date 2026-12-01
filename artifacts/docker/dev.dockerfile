@@ -87,7 +87,7 @@ RUN bash /tmp/installers/install_gsplat.sh && rm /tmp/installers/install_gsplat.
 # tritonclient talks to the inference server the mapping stage extracts and
 # matches features against; matplotlib is imported by the SALAD client in
 # third_party/EasyTensorRT for its own plotting entrypoint. onnxruntime-gpu
-# runs VGGT-Omega depth locally; grpcio-tools generates the server's proto
+# runs VGGT-Omega depth and, without Triton, the mapping features; grpcio-tools generates the server's proto
 # bindings against this env's protobuf.
 RUN conda run --no-capture-output -n gsplat \
       pip install --no-cache-dir pycolmap==4.2.0.dev0 "tritonclient[grpc]" jupyterlab opencv-python-headless \

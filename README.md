@@ -63,6 +63,9 @@ script keeps downloaded PyTorch model weights in the persistent Docker volume
 `easygaussiansplatting-torch-cache`, so later runs reuse them.
 Existing person-segmentation masks are reused on later runs.
 
+Inside the container, `scripts/run_panorama_mapping.sh <workspace>` stitches
+and maps without training; see [doc/panorama_mapping.md](doc/panorama_mapping.md).
+
 To stitch without reconstructing,
 `scripts/insta360/insta360_run_stitch.sh <workspace>` stitches every INSV under that
 workspace; see [doc/tools.md](doc/tools.md).
