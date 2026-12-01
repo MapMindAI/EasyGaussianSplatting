@@ -31,6 +31,12 @@ class _Model:
                 f"No ONNX model in {model_directory}; run: "
                 "git submodule update --init third_party/EasyTensorRT"
             )
+        with open(model_paths[0], "rb") as model_file:
+            if model_file.read(64).startswith(b"version https://git-lfs"):
+                raise FileNotFoundError(
+                    f"{model_paths[0]} is a Git LFS pointer; run in third_party/EasyTensorRT: "
+                    "git lfs install && git lfs pull"
+                )
         self._session = onnx_session(model_paths[0])
         self._lock = threading.Lock()
         self.input_shape = self._session.get_inputs()[0].shape

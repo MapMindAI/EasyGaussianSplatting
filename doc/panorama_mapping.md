@@ -58,7 +58,8 @@ sample count rebuilds the database and global-descriptor sidecar; stages 2 and
 Without `--triton-url` or `TRITON_URL`, the pipeline runs the `superpoint`,
 `lightglue`, and `salad` ONNX models from
 `third_party/EasyTensorRT/model_repository/` in-process with ONNX Runtime, on
-CUDA when available. Triton instead serves many clients at once and can use
+CUDA when available. The submodule keeps them in Git LFS, so run
+`git lfs pull` in it if they are pointers. Triton instead serves many clients at once and can use
 TensorRT plans; it serves those models over gRPC from
 [`third_party/EasyTensorRT`](https://github.com/MapMindAI/EasyTensorRT),
 which ships both the model repository and the clients this repo wraps:
