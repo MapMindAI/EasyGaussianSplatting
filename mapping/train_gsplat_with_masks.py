@@ -95,6 +95,21 @@ def resize_images(image_dir, resized_dir, factor):
             future.result()
 
 
+def read_grayscale_as_rgb(colmap_module):
+    """Give gsplat's COLMAP loader grayscale images as three channels.
+
+    It keeps `[..., :3]` of each image it reads, which crops a grayscale
+    image's width to 3 pixels instead of selecting channels.
+    """
+    imageio = colmap_module.imageio
+
+    def imread(path, *arguments, **keywords):
+        image = imageio.imread(path, *arguments, **keywords)
+        return np.repeat(image[..., None], 3, axis=-1) if image.ndim == 2 else image
+
+    colmap_module.imageio = types.SimpleNamespace(imread=imread, imwrite=imageio.imwrite)
+
+
 def downsample_images(parser_class):
     """Write the images_<factor>/ folder gsplat's Parser requires but never creates.
 
@@ -260,6 +275,7 @@ import gsplat.distributed  # noqa: E402
 import gsplat.losses  # noqa: E402
 import gsplat.rendering  # noqa: E402
 import gsplat.strategy  # noqa: E402
+import datasets.colmap  # noqa: E402
 from datasets.colmap import Dataset, Parser  # noqa: E402
 from datasets.normalize import transform_points  # noqa: E402
 from gsplat_server.parameters import load_parameters, masking_enabled  # noqa: E402
@@ -418,6 +434,7 @@ if parameters is not None and parameters.anisotropy_reg_weight > 0:
         strategy_classes, parameters.anisotropy_reg_weight, parameters.max_scale_ratio)
 if parameters is not None and parameters.HasField("background_color"):
     composite_over_background(gsplat.rendering, parameters.background_color)
+read_grayscale_as_rgb(datasets.colmap)
 downsample_images(Parser)
 if parameters is None or masking_enabled(parameters):
     attach_masks(Dataset)
