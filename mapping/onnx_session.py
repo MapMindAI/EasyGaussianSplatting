@@ -6,7 +6,7 @@ IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
 
-def onnx_session(model_path, options=None):
+def onnx_session(model_path):
     """A session over `model_path` on CUDA when ONNX Runtime has it, else the CPU."""
     import onnxruntime
 
@@ -19,6 +19,9 @@ def onnx_session(model_path, options=None):
         for provider in ("CUDAExecutionProvider", "CPUExecutionProvider")
         if provider in onnxruntime.get_available_providers()
     ]
+    options = onnxruntime.SessionOptions()
+    # Errors only: the exports' unused initializers and graph rewrites otherwise warn at load.
+    options.log_severity_level = 3
     session = onnxruntime.InferenceSession(str(model_path), options, providers=providers)
     if session.get_providers()[0] != "CUDAExecutionProvider":
         print(f"CUDA unavailable to ONNX Runtime; running {model_path.name} on the CPU")
