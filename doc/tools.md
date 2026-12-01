@@ -99,8 +99,8 @@ docker run --rm --gpus all -v $(pwd):/workspace -w /workspace \
 
 `scripts/run_pipeline.sh` and `scripts/gsplat_train.sh` read `mask_people` and
 `mask_sky` from their parameters file through `scripts/gsplat_segment.sh`.
-`scripts/gsplat_train_blocks.sh` generates masks enabled in either its coarse
-or block parameters before partitioning.
+`scripts/gsplat_train_blocks.sh` generates masks enabled in its block
+parameters before partitioning.
 Direct invocation of `segment_people.py` enables both by default:
 `--no-mask-people` skips Mask R-CNN, and `--no-mask-sky` skips U²-Net.
 `--dilation` grows each person mask (1 pixel), and `--num-threads` sets how many
@@ -221,7 +221,8 @@ there is one. `--voxel-factor` (0.001) sets the voxel edge as a fraction of the
 scene scale, the largest camera distance from the cameras' mean, as gsplat
 measures it; the server and training scripts pass the parameters file's
 `depth_voxel_factor` and `depth_min_confidence`. The settings it was built
-with are kept in `depth_points.json`; changing any of them rebuilds the cloud. It takes the flags above except
+with are kept in `depth_points.json`; changing any of them rebuilds the cloud.
+`--skip-point-cloud` writes the depths only. It takes the flags above except
 `--triton-url`, and defaults `--num-threads` to 2; the threads overlap image
 reading with inference, which runs one group at a time, since a 12-view group's
 attention alone needs 4.4 GB of GPU memory. The session's memory arena returns
@@ -333,11 +334,12 @@ mapping/benchmark/anisotropy_sweep.sh data/panorama [parameters.proto.txt] [weig
 ```
 
 `mapping/benchmark/grid_sweep.sh` trains every combination of the values given
-per `JobParameters` field, into `<workspace>/grid_sweep/<field>_<value>__...`.
-This example is 3 × 2 × 2 = 12 runs:
+per `JobParameters` field, into `<workspace>/grid_sweep/<field>_<value>__...`,
+without trajectory videos, then runs `evaluate_sweep.sh` below on the sweep at
+`--evaluate-every` (default 8). This example is 3 × 2 × 2 = 12 runs:
 
 ```
-mapping/benchmark/grid_sweep.sh data/panorama [parameters.proto.txt] \
+mapping/benchmark/grid_sweep.sh data/panorama [parameters.proto.txt] [--evaluate-every 8] \
   opacities_lr=0.1,0.05,0.01 min_opacity=0.01,0.1 opacity_reg_weight=0.001,0.01
 ```
 
@@ -349,7 +351,8 @@ append to the base file's, so sweep it over a base without `mcmc_prune_steps`
 `mapping/benchmark/evaluate_sweep.sh` re-evaluates every run of such a sweep,
 or every `gsplat_output_*` run when given the workspace itself, from its final
 checkpoint with another `test_every`, without retraining, into
-`<run>/renders_test_every_<N>/` (`renders/`, `stats/`, and the log), skipping
+`<run>/renders_test_every_<N>/` (`stats/` and the log; saving each render
+image would take seconds per view), skipping
 runs with no final checkpoint: those that failed or are still training. Besides the averages in
 `stats/val_step<step>.json`, every evaluation, in training too, writes each
 view's PSNR, SSIM, and LPIPS to `stats/val_step<step>_per_image.csv`. Views
@@ -360,6 +363,10 @@ metrics are optimistic:
 mapping/benchmark/evaluate_sweep.sh data/panorama/grid_sweep 8
 mapping/benchmark/evaluate_sweep.sh data/panorama 8
 ```
+
+An optional third argument names the workspace when it is neither the runs
+folder nor its parent, such as for the merged model of
+`scripts/gsplat_train_blocks.sh`.
 
 The [historical sweep configurations](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Parameter-Sweep)
 are documented in the wiki. To sweep on a remote GPU instead,

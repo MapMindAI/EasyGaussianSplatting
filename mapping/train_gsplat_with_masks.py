@@ -4,15 +4,14 @@
 gsplat's COLMAP dataset only carries one mask per camera (the undistortion
 ROI), so per-image masks are attached here instead: its __getitem__ is wrapped
 to load "<data_dir>/masks/<image_name>.png" alongside each image. Takes
-simple_trainer's own arguments, plus --job_parameters, and --block with
---coarse_checkpoint to train one block (doc/block_training.md).
+simple_trainer's own arguments, plus --job_parameters and --skip_render_images.
 """
 import concurrent.futures
 import os
 import pathlib
-import pprint
 import runpy
 import sys
+import types
 
 # Running this file puts mapping/ on sys.path, where mapping/triton/ shadows the
 # triton package torch probes for on import.
@@ -23,9 +22,6 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 import tqdm  # noqa: E402
 from PIL import Image  # noqa: E402
-
-GSPLAT_ROOT = pathlib.Path(os.environ.get("GSPLAT_DIR", pathlib.Path(__file__).resolve().parents[1] / "third_party" / "gsplat"))
-EXAMPLES_DIR = str(GSPLAT_ROOT / "examples")
 
 
 def listed_files(dataset, folder):
@@ -97,6 +93,21 @@ def resize_images(image_dir, resized_dir, factor):
         for future in tqdm.tqdm(concurrent.futures.as_completed(futures), total=len(futures),
                                 desc=f"Downscaling images by {factor}x", unit="image"):
             future.result()
+
+
+def read_grayscale_as_rgb(colmap_module):
+    """Give gsplat's COLMAP loader grayscale images as three channels.
+
+    It keeps `[..., :3]` of each image it reads, which crops a grayscale
+    image's width to 3 pixels instead of selecting channels.
+    """
+    imageio = colmap_module.imageio
+
+    def imread(path, *arguments, **keywords):
+        image = imageio.imread(path, *arguments, **keywords)
+        return np.repeat(image[..., None], 3, axis=-1) if image.ndim == 2 else image
+
+    colmap_module.imageio = types.SimpleNamespace(imread=imread, imwrite=imageio.imwrite)
 
 
 def downsample_images(parser_class):
@@ -245,82 +256,29 @@ def composite_over_background(rendering, color):
     rendering.rasterization = rasterization_over_background
 
 
-def restrict_to_images(dataset_class, image_names):
-    """Keep only a block's images in both splits.
-
-    The split is still taken over the full model's indices, so an image held
-    out of the coarse run stays held out of every block.
-    """
-    original_init = dataset_class.__init__
-
-    def __init__(self, *args, **kwargs):
-        original_init(self, *args, **kwargs)
-        self.indices = np.array([index for index in self.indices
-                                 if self.parser.image_names[index] in image_names], dtype=int)
-
-    dataset_class.__init__ = __init__
-
-
-def train_block(trainer, coarse_checkpoint, points, owners, block, result_dir):
-    """Start from the coarse Gaussians around the block and render the rest frozen.
-
-    `trainer` is simple_trainer's namespace. The coarse Gaussians in the
-    block's expanded region become the trainable splats; the rest are
-    appended to every render with no gradient or optimizer state, so the
-    block's images never show content it would have to explain with floaters.
-    MCMC only: it reads nothing per Gaussian from the render, while
-    DefaultStrategy's densification would see the context in it.
-    """
-    coarse = torch.load(coarse_checkpoint, map_location="cpu", weights_only=True)["splats"]
-    context = {}
+def save_scene_transform(trainer, result_dir):
+    """Save the parser's COLMAP-to-normalized similarity, which the block merge reads."""
     original_create = trainer["create_splats_with_optimizers"]
 
     def create_splats_with_optimizers(parser, *args, **kwargs):
-        splats, optimizers = original_create(parser, *args, **kwargs)
         np.save(os.path.join(result_dir, "scene_transform.npy"), parser.transform)
-        means = block_gaussians.to_colmap(parser.transform, coarse["means"].numpy())
-        inside = torch.from_numpy(block_gaussians.expanded_region(means, points, owners, block))
-        print(f"Block: {int(inside.sum())} trainable and {int((~inside).sum())} frozen coarse Gaussians", flush=True)
-        for name, optimizer in optimizers.items():
-            device = splats[name].device
-            assert coarse[name].shape[1:] == splats[name].shape[1:], f"coarse {name} has another shape"
-            splats[name] = torch.nn.Parameter(coarse[name][inside].to(device))
-            optimizer.param_groups[0]["params"] = [splats[name]]
-            context[name] = coarse[name][~inside].to(device)
-        return splats, optimizers
-
-    runner_class = trainer["Runner"]
-    original_rasterize = runner_class.rasterize_splats
-
-    def rasterize_splats(self, *args, splats=None, **kwargs):
-        splats = self.splats if splats is None else splats
-        combined = {name: torch.cat([splats[name], context[name]]) for name in context}
-        return original_rasterize(self, *args, splats=combined, **kwargs)
+        return original_create(parser, *args, **kwargs)
 
     trainer["create_splats_with_optimizers"] = create_splats_with_optimizers
-    runner_class.rasterize_splats = rasterize_splats
 
 
-def take_option(name):
-    """Remove `name` and its value from the command line, returning the value."""
-    if name not in sys.argv:
-        return None
-    index = sys.argv.index(name)
-    value = sys.argv[index + 1]
-    del sys.argv[index:index + 2]
-    return value
+from mapping.gsplat_world_frame import GSPLAT_EXAMPLES_DIR  # noqa: E402
 
-
-sys.path.insert(0, EXAMPLES_DIR)
+sys.path.insert(0, GSPLAT_EXAMPLES_DIR)
 import gsplat  # noqa: E402
 import gsplat.distributed  # noqa: E402
 import gsplat.losses  # noqa: E402
 import gsplat.rendering  # noqa: E402
 import gsplat.strategy  # noqa: E402
+import datasets.colmap  # noqa: E402
 from datasets.colmap import Dataset, Parser  # noqa: E402
 from datasets.normalize import transform_points  # noqa: E402
 from gsplat_server.parameters import load_parameters, masking_enabled  # noqa: E402
-from mapping import block_gaussians  # noqa: E402
 from mapping.depth.depth_maps import (  # noqa: E402
     DEPTH_SUFFIX,
     DepthFilter,
@@ -357,7 +315,7 @@ def number(value):
     """Recover the decimal the parameter file was written with.
 
     float32 widens to values like 0.000600000028, which would otherwise reach
-    the trainer's log and saved config verbatim.
+    the trainer's saved config verbatim.
     """
     return f"{value:.7g}"
 
@@ -441,42 +399,33 @@ def load_job_parameters():
     return parameters
 
 
+def skip_render_images(trainer_globals):
+    """Drop eval's side-by-side render PNGs, seconds each at full resolution; the metrics stay."""
+    imageio = trainer_globals["imageio"]
+    trainer_globals["imageio"] = types.SimpleNamespace(
+        imwrite=lambda *arguments, **keywords: None, get_writer=imageio.get_writer)
+
+
 original_cli = gsplat.distributed.cli
 
 
-block_training = None
-
-
 def cli_with_configuration(function, configuration, verbose=False):
-    print("Training configuration:", flush=True)
-    pprint.pprint(vars(configuration), sort_dicts=False, width=100)
-    sys.stdout.flush()
     if parameters is not None and parameters.mcmc_prune_steps:
         attach_pruning(function.__globals__, parameters)
     # simple_trainer's functions and classes are only reachable once
     # runpy has defined them, through the globals of its main.
     record_per_image_metrics(function.__globals__["Runner"])
-    if block_training is not None:
-        train_block(function.__globals__, *block_training, configuration.result_dir)
+    save_scene_transform(function.__globals__, configuration.result_dir)
+    if render_images_skipped:
+        skip_render_images(function.__globals__)
     return original_cli(function, configuration, verbose=verbose)
 
 
 gsplat.distributed.cli = cli_with_configuration
-# --block <manifest.json>:<name> trains one block of block_partition.py's
-# manifest, from --coarse_checkpoint.
-block_option = take_option("--block")
-coarse_checkpoint = take_option("--coarse_checkpoint")
+render_images_skipped = "--skip_render_images" in sys.argv
+if render_images_skipped:
+    sys.argv.remove("--skip_render_images")
 parameters = load_job_parameters()
-if block_option is not None:
-    assert coarse_checkpoint is not None, "--block needs --coarse_checkpoint"
-    assert parameters is not None and parameters.strategy == gsplat_pb2.STRATEGY_MCMC, \
-        "block training needs STRATEGY_MCMC"
-    if parameters.mcmc_prune_steps:
-        raise ValueError("significance pruning does not support frozen block context")
-    manifest_path, block_name = block_option.rsplit(":", 1)
-    block, block_index, block_points, block_owners = block_gaussians.load_block(manifest_path, block_name)
-    restrict_to_images(Dataset, set(block["training_images"]))
-    block_training = (coarse_checkpoint, block_points, block_owners, block_index)
 strategy_classes = [gsplat.strategy.DefaultStrategy, gsplat.strategy.MCMCStrategy]
 if parameters is not None and parameters.stop_regularization_after_refinement:
     stop_regularization_after_refinement(gsplat.losses, strategy_classes, parameters.refine_stop_iter)
@@ -485,6 +434,7 @@ if parameters is not None and parameters.anisotropy_reg_weight > 0:
         strategy_classes, parameters.anisotropy_reg_weight, parameters.max_scale_ratio)
 if parameters is not None and parameters.HasField("background_color"):
     composite_over_background(gsplat.rendering, parameters.background_color)
+read_grayscale_as_rgb(datasets.colmap)
 downsample_images(Parser)
 if parameters is None or masking_enabled(parameters):
     attach_masks(Dataset)
@@ -505,4 +455,4 @@ if training and parameters.run_depth:
     initialize_from_depth_points(Parser, maximum_points)
 capture_scene_transform(Parser)
 export_in_colmap_frame(gsplat)
-runpy.run_path(os.path.join(EXAMPLES_DIR, "simple_trainer.py"), run_name="__main__")
+runpy.run_path(os.path.join(GSPLAT_EXAMPLES_DIR, "simple_trainer.py"), run_name="__main__")

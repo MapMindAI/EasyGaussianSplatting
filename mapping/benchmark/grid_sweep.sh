@@ -1,19 +1,38 @@
 #!/usr/bin/env bash
 # Train one model per combination of JobParameters values through
-# scripts/gsplat_train.sh (see doc/tools.md). Runs where gsplat_train.sh does.
+# scripts/gsplat_train.sh, without trajectory videos, then evaluate every run
+# at every --evaluate-every-th image (default 8) with evaluate_sweep.sh
+# (see doc/tools.md). Runs where gsplat_train.sh does.
 #
 # Example: grid_sweep.sh <workspace> opacities_lr=0.1,0.05,0.01 min_opacity=0.01,0.1
 # A value of a repeated field lists its entries joined by +: mcmc_prune_steps=10000+20000,15000
 set -euo pipefail
 
+USAGE="Usage: $0 <workspace> [parameters.proto.txt] [--evaluate-every N] field=value[,value...] ..."
 if [ $# -lt 2 ]; then
-  echo "Usage: $0 <workspace> [parameters.proto.txt] field=value[,value...] ..." >&2
+  echo "${USAGE}" >&2
   exit 1
 fi
 
 source "$(dirname "${BASH_SOURCE[0]}")/sweep_common.sh"
 WORKSPACE_ARGUMENT="$1"
 shift
+EVALUATE_EVERY=8
+ARGUMENTS=()
+while [ $# -gt 0 ]; do
+  if [ "$1" = --evaluate-every ]; then
+    EVALUATE_EVERY=${2:?${USAGE}}
+    shift 2
+  else
+    ARGUMENTS+=("$1")
+    shift
+  fi
+done
+set -- "${ARGUMENTS[@]}"
+if [ $# -eq 0 ]; then
+  echo "${USAGE}" >&2
+  exit 1
+fi
 PARAMETERS_ARGUMENT=()
 if [[ "$1" != *=* ]]; then
   PARAMETERS_ARGUMENT=("$1")
@@ -35,7 +54,7 @@ done
 train_combinations() {
   local index="$1" name="$2" overrides="$3"
   if [ "${index}" -eq "${#AXES[@]}" ]; then
-    train_sweep_run "${name}" "${overrides}"
+    train_sweep_run "${name}" "${overrides}" --disable_video
     return
   fi
   local field="${AXES[index]%%=*}" values value
@@ -51,4 +70,5 @@ train_combinations() {
 
 train_combinations 0 "" ""
 
+bash "${REPO_ROOT}/mapping/benchmark/evaluate_sweep.sh" "${SWEEP_DIR}" "${EVALUATE_EVERY}" "${WORKSPACE_PATH}"
 echo "Sweep written to ${SWEEP_DIR}"

@@ -65,7 +65,8 @@ docker run -it --rm --gpus all --shm-size=8g \
 Inside the container, `scripts/gsplat_train.sh <workspace> [parameters] [result_dir]`
 runs segmentation according to `mask_people` and `mask_sky`, then trains into
 `<workspace>/gsplat_output_<YYYYmmdd_HHMMSS>` by default, and saves the resolved
-parameters, defaults included, as `cfg.proto.txt` there. Existing
+parameters, defaults included, as `cfg.proto.txt` there, and gsplat's
+COLMAP-to-normalized similarity as `scene_transform.npy`. Existing
 masks are reused. Both masks are inferred locally.
 Pass the script in place of the `bash -lc '...'` block. If the final PLY is
 2 GiB or larger, or holds over 15M Gaussians, it also bisects it along the
@@ -76,7 +77,11 @@ The final model and PLY files are written under
 `<workspace>/gsplat_output/`. `--shm-size=8g` is required for the data-loader
 workers; a smaller allocation can cause a bus error.
 The named Torch-cache volume preserves downloaded model weights between runs.
-The resolved training configuration is printed before training starts.
+
+To train every workspace (a subfolder holding `sparse/0`) under a folder in
+turn, run `scripts/gsplat_train_workspaces.sh <folder> [--parameters parameters.proto.txt] [--run-name gsplat_output]`.
+Each trains into `<workspace>/<run name>` without a trajectory video; one with a checkpoint there is
+skipped, so running again resumes, and a failure doesn't stop the rest.
 
 Use `easygaussiansplatting:dev` in place of the published image when you built
 the image locally.
@@ -126,14 +131,15 @@ Deletion preserves Adam and scene state. Each event logs a line when scoring
 starts, then its counts, `cap_max`, and duration to the log and `pruning.jsonl`.
 Saves on a pruning iteration precede its optimizer/pruning updates; later saves
 contain the reduced population. Supports one GPU, full COLMAP images, and standard
-pinhole rasterization; frozen block context, `with_ut`, and `with_eval3d` are
-unsupported. Final model size does not establish peak training memory.
+pinhole rasterization; `with_ut` and `with_eval3d` are unsupported. Final model
+size does not establish peak training memory.
 PPISP phases that freeze Gaussians skip pruning callbacks.
 
 ## Image and supervision settings
 
 A `data_factor` above 1 trains on `<workspace>/images_<data_factor>/`, which
 the first run writes from `images/`.
+Grayscale images train as three equal channels.
 
 Calling `mapping/train_gsplat_with_masks.py` directly does not generate masks
 or depth; `scripts/gsplat_train.sh` does both when the parameters ask for them,
@@ -142,4 +148,5 @@ plus any `<workspace>/depth_points.ply` (thinned to keep the total within
 0.8 × `cap_max` under MCMC), and with a positive `depth_lambda_begin` uses any
 existing `<workspace>/depths/*.npz` files for depth supervision. It logs generated-depth
 minus sparse-COLMAP-depth statistics for samples within two pixels of each
-sparse point. A `--ckpt` evaluation skips the depth seed and depth files.
+sparse point. A `--ckpt` evaluation skips the depth seed and depth files, and
+`gsplat_train.sh` skips the depth stage for it.

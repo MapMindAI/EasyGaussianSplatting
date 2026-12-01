@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Re-evaluate every training run directly under <runs_dir> (a sweep directory,
 # or a workspace holding gsplat_output_* runs) from its final checkpoint with a
-# new test_every, into <run>/renders_test_every_<N>/ (see doc/tools.md).
-# Runs where gsplat_train.sh does.
+# new test_every, into <run>/renders_test_every_<N>/ (see doc/tools.md), with
+# metrics only: no render images.
+# The workspace defaults to <runs_dir> or its parent. Runs where gsplat_train.sh does.
 set -euo pipefail
 
-if [ $# -ne 2 ]; then
-  echo "Usage: $0 <sweep_dir | workspace> <test_every>" >&2
+if [ $# -lt 2 ] || [ $# -gt 3 ]; then
+  echo "Usage: $0 <sweep_dir | workspace> <test_every> [workspace]" >&2
   exit 1
 fi
 
@@ -14,7 +15,9 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RUNS_DIR="$(cd "$1" && pwd)"
 TEST_EVERY="$2"
 WORKSPACE_PATH="${RUNS_DIR}"
-if [ ! -d "${WORKSPACE_PATH}/sparse" ]; then
+if [ $# -eq 3 ]; then
+  WORKSPACE_PATH="$(cd "$3" && pwd)"
+elif [ ! -d "${WORKSPACE_PATH}/sparse" ]; then
   WORKSPACE_PATH="$(dirname "${RUNS_DIR}")"
 fi
 
@@ -64,6 +67,7 @@ for run_dir in "${RUN_DIRS[@]}"; do
     --antialiased \
     --disable_viewer \
     --disable_video \
+    --skip_render_images \
     --ckpt "${checkpoint}" \
     --result_dir "${output_dir}" \
     2>&1 | tee "${output_dir}/evaluate.log" \

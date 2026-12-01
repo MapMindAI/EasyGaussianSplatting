@@ -29,7 +29,10 @@ sys.stdout.write(parameters_to_complete_text(load_parameters(sys.argv[1])))' \
   "${PARAMETERS_PATH}" > "${RESULT_DIR}/cfg.proto.txt"
 
 bash scripts/gsplat_segment.sh "${WORKSPACE_PATH}" "${PARAMETERS_PATH}"
-bash scripts/gsplat_depth.sh "${WORKSPACE_PATH}" "${PARAMETERS_PATH}"
+# A --ckpt evaluation reads neither the depth seed nor the depth files.
+if [[ " ${*:4} " != *" --ckpt "* ]]; then
+  bash scripts/gsplat_depth.sh "${WORKSPACE_PATH}" "${PARAMETERS_PATH}"
+fi
 
 python3 mapping/train_gsplat_with_masks.py default \
   --job_parameters "${PARAMETERS_PATH}" \

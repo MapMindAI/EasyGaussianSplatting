@@ -1,92 +1,31 @@
-# JobParameters defaults shipped by the gsplat training server.
-#
-# The main detail lever is the final Gaussian count. Lower grow_grad2d or
-# prune_opa, or raise refine_stop_iter, to retain more detail at the cost of
-# GPU memory. DefaultStrategy has no upper bound on the count.
-#
-# opacity_reg_weight pulls every Gaussian's opacity down, so unused ones sink
-# below min_opacity and MCMC relocates them; scale_reg_weight shrinks
-# oversized Gaussians. Lower either for more detail and higher GPU memory use.
-#
-# grow_grad2d is the image-plane gradient threshold for splitting or duplicating
-# Gaussians. absgrad uses absolute rather than averaged gradients and therefore
-# requires a higher threshold than the gsplat default.
-#
-# prune_opa removes Gaussians below the opacity threshold with DefaultStrategy.
-# MCMC relocates Gaussians at or below min_opacity instead. grow_scale3d selects
-# duplication below the 3D scale threshold; prune_scale3d removes larger ones.
-# prune_scale2d removes Gaussians covering too much of an image while the
-# refinement scale window is active.
-#
-# refine_start_iter, refine_stop_iter, and refine_every control densification.
-# reset_every periodically resets opacity so unused Gaussians can be pruned.
-# strategy selects between the two densification strategies. STRATEGY_DEFAULT
-# has no ceiling on the Gaussian count, so on a fixed GPU it grows until
-# training runs out of memory. STRATEGY_MCMC holds the count at cap_max,
-# which is how to ask for a specific budget.
-#
-# This file is the schema's defaults; a file passed to --parameters is
-# layered over it and only has to name what it changes. Its schema is
-# gsplat.proto.
+# Determined by the benchmark running in
+# https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Research---World-Labs-Atlas-Splat-Analysis
+# to mimic the performance of Atlas reconstruction for relative small scenes
 
-# Number of optimization steps and evaluation/save schedule.
 iterations: 30000
-# Hold out every test_every-th image for the final evaluation; raise it on large captures.
-test_every: 8
-# COLMAP image downsample factor used by the trainer.
-data_factor: 1
-# Weight of the mean-opacity penalty (gsplat opacity_reg).
-opacity_reg_weight: 0.01
-# Weight of the mean-scale penalty (gsplat scale_reg).
-scale_reg_weight: 0.01
-# Drop both terms from refine_stop_iter on, when MCMC no longer relocates.
-stop_regularization_after_refinement: false
-# Last iteration at which densification runs.
 refine_stop_iter: 20000
 
+test_every: 64
+data_factor: 1
 
-# Densification strategy: STRATEGY_DEFAULT or STRATEGY_MCMC.
-# STRATEGY_DEFAULT: relying mainly on gradient-threshold-based split/clone/prune rules
-# STRATEGY_MCMC tries to maintain a population of Gaussians while moving that population
-# toward useful parts of the scene, by periodically:
-# * teleporting low-opacity Gaussians to locations associated with high opacity,
-# * adding new Gaussians according to the opacity distribution,
-# * perturbing Gaussian positions with noise.
-# In my experiments (mapping/benchmark) STRATEGY_MCMC out-performed STRATEGY_DEFAULT
-strategy: STRATEGY_MCMC
-# MCMC only: Gaussian count to converge to. Ignored by STRATEGY_DEFAULT.
-cap_max: 2000000
-# MCMC only: relocate Gaussians at or below this opacity during refinement.
-min_opacity: 0.01
-
-
-# Spherical-harmonic degree for view-dependent colour.
 sh_degree: 0
-# Weight of the SSIM term in the loss; the rest is L1. 0.5 beat gsplat's 0.2
-# on every metric at no cost.
-ssim_lambda: 0.5
-# Packed rasterization: less GPU memory, slightly slower.
 packed: true
 
-# Gaussian learning rates. These match simple_trainer's defaults.
-# Positions are scaled by the scene size internally, so keep means_lr small.
+strategy: STRATEGY_MCMC
+cap_max: 2000000
+
 means_lr: 0.00016
 scales_lr: 0.005
-opacities_lr: 0.05
+opacities_lr: 0.005
 quats_lr: 0.001
 
-# Optimize camera poses alongside the model.
-pose_opt: false
-# Learning rate for camera-pose optimization. Only read when pose_opt is set.
-pose_opt_lr: 0.00001
+mcmc_prune_keep_fraction: 0.9
+mcmc_prune_steps: [5000, 15000]
+
 # Generate masks before training when none are supplied.
 # Mask R-CNN masks people; U²-Net (models/skyseg.onnx) masks sky.
 mask_people: true
 mask_sky: false
-# Colour the splats are composited over, in [0, 1] per channel. Leave it out
-# and gsplat renders onto black instead. See doc/gsplat_server.md.
-background_color { red: 1.0 green: 1.0 blue: 1.0 }
-
 
 # Predict depth with VGGT-Omega and supervise training on it, when the
 # upload carried no depths/ of its own. Off by default: it costs another pass

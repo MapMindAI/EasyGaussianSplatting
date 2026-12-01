@@ -36,6 +36,10 @@ def main():
         default=0.001,
         help="point cloud voxel edge as a fraction of the scene scale",
     )
+    parser.add_argument(
+        "--skip-point-cloud", action="store_true",
+        help="write the depths only, without merging them into the point cloud",
+    )
     # Two workers share the one session, which runs one group at a time: one
     # infers while the other reads and filters. More would only queue on it.
     parser.set_defaults(num_threads=2)
@@ -44,6 +48,8 @@ def main():
         args, lambda: VggtOmegaDepthEstimator(args.model), GROUP_SIZE, MINIMUM_GROUP_SIZE
     )
 
+    if args.skip_point_cloud:
+        return
     cloud_path = args.model_dir / POINT_CLOUD_NAME
     # What the cloud was built from, so a changed filter or voxel rebuilds it.
     settings_path = cloud_path.with_suffix(".json")
