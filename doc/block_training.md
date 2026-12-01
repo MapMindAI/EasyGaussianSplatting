@@ -1,6 +1,8 @@
 # Block training (design)
 
-Status: implemented, not yet run end to end. Background: the
+Status: implemented and run end to end without the image expansion
+([results](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Block-Training-Initialization));
+overlap stitching is not implemented. Background: the
 [large-scale 3DGS survey](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Paper-Survey---Large-Scale-3D-Gaussian-Splatting).
 
 A single gsplat run holds every Gaussian, its gradient, and two Adam moments on
