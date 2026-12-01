@@ -10,3 +10,4 @@ protobuf
 pycolmap
 pytest
 scipy
+tqdm

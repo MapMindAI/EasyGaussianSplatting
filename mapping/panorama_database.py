@@ -195,10 +195,13 @@ def decode_command(video_path, step, pixel_format, use_cuda, frame_count=None):
 def cuda_decodes(video_path, step, pixel_format):
     """Whether NVDEC can decode this video, which needs a GPU run with the
     "video" driver capability and a codec and size the GPU supports."""
-    return subprocess.run(
+    result = subprocess.run(
         decode_command(video_path, step, pixel_format, use_cuda=True, frame_count=1),
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    ).returncode == 0
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+    )
+    if result.returncode != 0:
+        logging.warning(f"NVDEC cannot decode {video_path}: {result.stderr.strip()[-500:]}")
+    return result.returncode == 0
 
 
 def iter_panorama_frames(video_path, frame_rate):
@@ -269,6 +272,8 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces):
     Returns without touching a complete database: later stages write their own
     output into that same file, so rebuilding it would throw their work away.
     """
+    from tqdm import tqdm
+
     video_paths = [Path(video_path) for video_path in video_paths]
     if not video_paths:
         raise ValueError("At least one panorama video is required")
@@ -311,17 +316,27 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces):
 
     image_id = 0
     writes = []
-    # cv2 releases the GIL, so the faces remap and encode in parallel.
-    with ThreadPoolExecutor(len(faces)) as pool, pycolmap.Database.open(database_path) as database:
+    with (
+        # cv2 releases the GIL, so the faces remap and encode in parallel.
+        ThreadPoolExecutor(len(faces)) as pool,
+        pycolmap.Database.open(database_path) as database,
+        # One commit: per-row commits are a round trip each to a network mount,
+        # and an incomplete database is rebuilt anyway.
+        pycolmap.DatabaseTransaction(database),
+    ):
         for camera in cameras.values():
             database.write_camera(camera, use_camera_id=True)
         database.write_rig(rig, use_rig_id=True)
 
         for video in videos:
             remaps = {}
-            sample_count = video.stop_frame_index - video.start_frame_index
-            next_progress_percent = 20
-            for local_index, panorama in enumerate(iter_panorama_frames(video.path, frame_rate)):
+            panoramas = tqdm(
+                iter_panorama_frames(video.path, frame_rate),
+                desc=f"Cube faces from {video.path.name}",
+                total=video.stop_frame_index - video.start_frame_index,
+                unit="panorama",
+            )
+            for local_index, panorama in enumerate(panoramas):
                 frame_index = video.start_frame_index + local_index
                 if not remaps:
                     height, width = panorama.shape[:2]
@@ -353,15 +368,6 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces):
                     database.write_image(image, use_image_id=True)
                     frame.add_data_id(image.data_id)
                 database.write_frame(frame, use_frame_id=True)
-                while (
-                    next_progress_percent <= 100
-                    and (local_index + 1) * 100 >= next_progress_percent * sample_count
-                ):
-                    logging.info(
-                        f"Extracted {next_progress_percent}% of {video.path} "
-                        f"({local_index + 1}/{sample_count} panorama frames)"
-                    )
-                    next_progress_percent += 20
         for write in writes:
             write.result()
 

@@ -19,6 +19,7 @@ import numpy as np
 import pycolmap
 from pycolmap import logging
 
+from .triton.endpoint import add_endpoint_argument, optional_endpoint
 from .triton.extraction import GLOBAL_FEATURES_FILENAME, extract_features
 from .triton.matching import PairSelection, match_features
 from .triton.clients import (
@@ -232,19 +233,23 @@ def read_capture_tracks(workspace_path, videos, faces):
 def run_pipeline(workspace_path, triton_url, selection, frame_rate=2.0,
                  face_size=None, faces=DEFAULT_FACES, keypoint_threshold=0.015,
                  match_threshold=0.2, num_threads=8):
-    """Reconstructs all MP4 videos under `workspace_path` into `sparse/0/`."""
+    """Reconstructs all MP4 videos under `workspace_path` into `sparse/0/`,
+    inferring on Triton at `triton_url`, or in-process when it is empty."""
     workspace_path = Path(workspace_path)
     video_paths = discover_videos(workspace_path)
     if not video_paths:
         raise RuntimeError(f"No MP4 videos found under {workspace_path}")
+    logging.info(f"Stage 1/4: cube-map database from {len(video_paths)} videos")
     videos = build_database(video_paths, workspace_path, frame_rate, face_size, faces)
 
+    logging.info("Reading GPS tracks")
     track = read_capture_tracks(workspace_path, videos, faces)
     if track is not None:
         gps.write_pose_priors(workspace_path / "database.db", track, None)
 
     # Skipped in the caller rather than in extract_features, so a finished
     # workspace never opens a connection to the inference server.
+    logging.info("Stage 2/4: feature extraction")
     if (workspace_path / GLOBAL_FEATURES_FILENAME).exists():
         logging.info("Global-descriptor sidecar already exists, skipping extraction")
     else:
@@ -255,6 +260,7 @@ def run_pipeline(workspace_path, triton_url, selection, frame_rate=2.0,
             num_threads,
         )
 
+    logging.info("Stage 3/4: matching")
     match_features(
         workspace_path,
         FeatureMatcher(triton_url, match_threshold),
@@ -266,6 +272,7 @@ def run_pipeline(workspace_path, triton_url, selection, frame_rate=2.0,
     # where levelling and GPS alignment happen, so a rerun has to redo it for a
     # changed track or a changed alignment to reach the saved model.
     source = ", ".join(map(str, track.sources)) if track is not None else None
+    logging.info("Stage 4/4: global mapping")
     run_global_mapping(workspace_path, track, None, source)
     return workspace_path / "sparse" / "0"
 
@@ -274,8 +281,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace_path", required=True,
                         help="directory containing MP4 videos and reconstruction output")
-    parser.add_argument("--triton-url", default="127.0.0.1:8011",
-                        help="Triton gRPC endpoint (default: 127.0.0.1:8011)")
+    add_endpoint_argument(
+        parser, "features, else the EasyTensorRT ONNX models run in-process"
+    )
     parser.add_argument("--frame-rate", type=float, default=2.0,
                         help="frames per second to sample from the video (default: 2.0)")
     parser.add_argument("--face-size", type=int, default=None,
@@ -306,7 +314,7 @@ def main():
 
     model_dir = run_pipeline(
         args.workspace_path,
-        args.triton_url,
+        optional_endpoint(args.triton_url),
         PairSelection(
             num_sequential=args.num_sequential,
             num_retrieval=args.num_retrieval,

@@ -15,9 +15,14 @@ def add_endpoint_argument(parser, model_description):
     )
 
 
+def optional_endpoint(triton_url):
+    """`triton_url` or $TRITON_URL, or None when neither is set."""
+    return triton_url or os.environ.get("TRITON_URL") or None
+
+
 def resolve_endpoint(triton_url):
     """`triton_url` or $TRITON_URL, refusing to start without one."""
-    resolved = triton_url or os.environ.get("TRITON_URL")
+    resolved = optional_endpoint(triton_url)
     if not resolved:
         raise SystemExit("No Triton URL given; pass --triton-url or set TRITON_URL")
     return resolved

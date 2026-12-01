@@ -2,8 +2,8 @@
 
 `mapping/mapping_pipeline.py` turns a stitched equirectangular video into a
 cube-map COLMAP reconstruction that gsplat trains on directly. It runs
-learned features against a Triton inference server and solves the scene with
-global SfM (GLOMAP):
+learned features, on a Triton inference server or in-process with ONNX Runtime,
+and solves the scene with global SfM (GLOMAP):
 
 1. **Cube-map rig database** — each sampled panorama frame is reprojected into
    90-degree-FOV pinhole cube faces and registered as one COLMAP frame of a
@@ -49,14 +49,19 @@ sidecar is written, and matching skips the pairs the database already holds a
 two-view geometry for. Global mapping always reruns, overwriting `sparse/`: it
 is the cheap stage, and it is where levelling and GPS alignment happen, so
 skipping it would leave a changed track or a changed alignment out of the saved
-model. Database creation logs progress every 20% for each video. A changed
+model. Database creation shows a progress bar for each video. A changed
 sample count rebuilds the database and global-descriptor sidecar; stages 2 and
 3 otherwise write into the same `database.db` that stage 1 builds.
 
 ## Serving the models
 
-The pipeline needs `superpoint`, `lightglue`, and `salad` served over gRPC by
-the Triton server in [`third_party/EasyTensorRT`](https://github.com/MapMindAI/EasyTensorRT),
+Without `--triton-url` or `TRITON_URL`, the pipeline runs the `superpoint`,
+`lightglue`, and `salad` ONNX models from
+`third_party/EasyTensorRT/model_repository/` in-process with ONNX Runtime, on
+CUDA when available. The submodule keeps them in Git LFS, so run
+`git lfs pull` in it if they are pointers. Triton instead serves many clients at once and can use
+TensorRT plans; it serves those models over gRPC from
+[`third_party/EasyTensorRT`](https://github.com/MapMindAI/EasyTensorRT),
 which ships both the model repository and the clients this repo wraps:
 
 ```
@@ -99,6 +104,16 @@ keeps the panorama's angular resolution — and `--faces` to all six. Drop `down
 to leave out the nadir, which mostly shows whoever is carrying the rig. The face
 list must contain `front`, the rig's reference sensor. `--num-sequential`, `--num-retrieval`, and
 `--num-retrieval-excluded` tune pair selection; `--help` lists everything.
+
+Inside the container, `scripts/run_panorama_mapping.sh <workspace> [output_size]
+[mapping_pipeline flags...]` first stitches every INSV under the workspace to
+an MP4 beside it (`output_size` defaults to `8000x4000`; existing MP4s at that
+size are kept), then runs the mapping on the workspace, on Triton when
+`TRITON_URL` is set and in-process otherwise:
+
+```
+scripts/run_panorama_mapping.sh data/pano_mapping 4000x2000 --frame-rate 1
+```
 
 The workspace ends up holding `images/<face>/`, `database.db`,
 `global_features.npz`, and `sparse/0/`, which is what gsplat trains on.

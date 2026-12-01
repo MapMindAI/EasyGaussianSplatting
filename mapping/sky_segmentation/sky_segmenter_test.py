@@ -2,7 +2,8 @@
 
 import numpy as np
 
-from mapping.sky_segmentation.sky_segmenter import IMAGENET_MEAN, IMAGENET_STD, model_input
+from mapping.onnx_session import IMAGENET_MEAN, IMAGENET_STD
+from mapping.sky_segmentation.sky_segmenter import model_input
 
 
 def test_model_input_is_normalized_rgb_at_the_model_size():

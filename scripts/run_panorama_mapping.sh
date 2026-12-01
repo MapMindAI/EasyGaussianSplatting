@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Container: stitch every Insta360 capture under a workspace, then reconstruct
+# the workspace's MP4s as a cube-map rig; see doc/panorama_mapping.md.
+#
+# Usage: scripts/run_panorama_mapping.sh <workspace> [output_size] [mapping_pipeline flags...]
+set -euo pipefail
+
+WORKSPACE_PATH="$(cd "${1:?usage: $0 <workspace> [output_size] [mapping_pipeline flags...]}" && pwd)"
+shift
+OUTPUT_SIZE=8000x4000
+if [[ "${1:-}" =~ ^[0-9]+x[0-9]+$ ]]; then
+  OUTPUT_SIZE="$1"
+  shift
+fi
+
+cd "$(dirname "$0")/.."
+source scripts/gsplat_env.sh
+export PYTHONPATH="$PWD"
+
+mapfile -d '' input_videos < <(
+  find "${WORKSPACE_PATH}" -type f -iname '*.insv' -print0 | sort -z
+)
+for input_video in "${input_videos[@]}"; do
+  bash scripts/insta360/insta360_stitch_video.sh \
+    "${input_video}" "${input_video%.*}.mp4" "${OUTPUT_SIZE}"
+done
+
+python3 -m mapping.mapping_pipeline --workspace_path "${WORKSPACE_PATH}" "$@"

@@ -14,8 +14,6 @@ from .progress import map_with_progress
 
 GLOBAL_FEATURES_FILENAME = "global_features.npz"
 
-# Images per progress log line.
-_LOG_EVERY = 200
 
 # COLMAP's descriptors table is typed uint8, and float descriptors reach it by
 # byte reinterpretation under one of the learned extractor types -- the only
@@ -52,10 +50,12 @@ def extract_features(workspace_path, local_extractor, global_extractor, num_thre
     image_ids = []
     global_features = []
 
+    logging.info(f"Opening {workspace_path / 'database.db'}")
     with pycolmap.Database.open(workspace_path / "database.db") as database:
         images = database.read_all_images()
         # Every image is re-extracted, so drop whatever a previous run left:
         # writing a second row for an image the tables already hold would fail.
+        logging.info(f"Clearing previous features for {len(images)} images")
         database.clear_keypoints()
         database.clear_descriptors()
 
@@ -70,20 +70,25 @@ def extract_features(workspace_path, local_extractor, global_extractor, num_thre
                 global_extractor.extract(image_bgr),
             )
 
-        for image_id, local, global_feature in map_with_progress(
-            extract, images, "Extracted features for", num_threads, _LOG_EVERY
-        ):
-            database.write_keypoints(image_id, _keypoints_blob(local.keypoints))
-            database.write_descriptors(
-                image_id,
-                pycolmap.FeatureDescriptors.from_float(
-                    pycolmap.FeatureDescriptorsFloat(
-                        _FLOAT_DESCRIPTOR_TYPE, local.descriptors
-                    )
-                ),
-            )
-            image_ids.append(image_id)
-            global_features.append(global_feature)
+        # One commit: per-row commits are a round trip each to a network
+        # mount, slower than the inference. A rerun starts over anyway.
+        with pycolmap.DatabaseTransaction(database):
+            for image_id, local, global_feature in map_with_progress(
+                extract, images, "Extracting features", num_threads
+            ):
+                database.write_keypoints(image_id, _keypoints_blob(local.keypoints))
+                database.write_descriptors(
+                    image_id,
+                    pycolmap.FeatureDescriptors.from_float(
+                        pycolmap.FeatureDescriptorsFloat(
+                            _FLOAT_DESCRIPTOR_TYPE, local.descriptors
+                        )
+                    ),
+                )
+                image_ids.append(image_id)
+                global_features.append(global_feature)
+            logging.info("Committing features to the database")
+        logging.info("Closing the database")
 
     np.savez(
         global_features_path,
