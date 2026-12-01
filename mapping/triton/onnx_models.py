@@ -6,8 +6,8 @@ The same ONNX models EasyTensorRT's Triton server serves, read from its
 """
 from __future__ import annotations
 
+import queue
 import subprocess
-import threading
 from functools import cache
 from pathlib import Path
 
@@ -52,15 +52,22 @@ class _Model:
                     f"{model_paths[0]} is a Git LFS pointer; run in third_party/EasyTensorRT: "
                     "git lfs install && git lfs pull"
                 )
-        self._session = onnx_session(model_paths[0])
-        # On the CPU each call already uses every core.
-        on_gpu = self._session.get_providers()[0] == "CUDAExecutionProvider"
-        self._slots = threading.BoundedSemaphore(_concurrent_gpu_runs() if on_gpu else 1)
-        self.input_shape = self._session.get_inputs()[0].shape
+        session = onnx_session(model_paths[0])
+        self.input_shape = session.get_inputs()[0].shape
+        # One session per concurrent call: concurrent runs of one CUDA session corrupt
+        # its shared buffers (CUDA error 716). On the CPU each call already uses every core.
+        on_gpu = session.get_providers()[0] == "CUDAExecutionProvider"
+        self._sessions = queue.SimpleQueue()
+        self._sessions.put(session)
+        for _ in range(_concurrent_gpu_runs() - 1 if on_gpu else 0):
+            self._sessions.put(onnx_session(model_paths[0]))
 
     def run(self, output_names, inputs):
-        with self._slots:
-            return self._session.run(output_names, inputs)
+        session = self._sessions.get()
+        try:
+            return session.run(output_names, inputs)
+        finally:
+            self._sessions.put(session)
 
 
 class SuperPoint:
