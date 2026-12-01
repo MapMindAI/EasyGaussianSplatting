@@ -4,7 +4,7 @@ import types
 
 import pytest
 
-from mapping.depth_loss_schedule import depth_lambda_at, schedule_depth_loss
+from mapping.backend.depth_loss_schedule import depth_lambda_at, schedule_depth_loss
 
 
 def test_depth_lambda_decreases_linearly_then_holds():

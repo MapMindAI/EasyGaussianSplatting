@@ -47,5 +47,5 @@ python3 mapping/train_gsplat_with_masks.py default \
 
 FINAL_PLY=$(ls -v "${RESULT_DIR}"/ply/point_cloud_*.ply 2>/dev/null | tail -n 1)
 if [ -n "${FINAL_PLY}" ]; then
-  python3 -m mapping.split_ply "${FINAL_PLY}" "${RESULT_DIR}/ply/split"
+  python3 -m mapping.backend.split_ply "${FINAL_PLY}" "${RESULT_DIR}/ply/split"
 fi

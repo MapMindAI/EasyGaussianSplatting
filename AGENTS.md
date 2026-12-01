@@ -61,6 +61,20 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── example.py            # Depth and confidence maps, overlays, and a merged cloud for a few images.
 │   │   ├── example_test.py       # Pixel selection for the example's cloud.
 │   │   └── generate_depth.py     # depth/generate_depth.py with this model instead of DA3.
+│   ├── backend/                  # gsplat training helpers: schedule, metrics, pruning, regularization, export.
+│   │   ├── depth_loss_schedule.py # Linear decrease of depth_lambda_begin until refine_stop_iter.
+│   │   ├── depth_loss_schedule_test.py # The decay and its step tracking.
+│   │   ├── per_image_metrics.py  # Each validation image's metrics beside simple_trainer's averages.
+│   │   ├── per_image_metrics_test.py # Rows, color-corrected columns, and count checks.
+│   │   ├── pruning.py            # Training masks and scheduled MCMC significance pruning.
+│   │   ├── pruning_test.py       # Pruning settings, masks, and retained rows.
+│   │   ├── pruning_gpu_test.py   # CUDA scoring, subdivision, and optimizer/scene state.
+│   │   ├── regularization.py     # Stop regularization after refinement; anisotropy penalty.
+│   │   ├── regularization_test.py # The step gate on both terms, and the anisotropy penalty.
+│   │   ├── split_ply.py          # Bisect a splat PLY into parts under 2 GiB and 15M Gaussians.
+│   │   ├── split_ply_test.py     # PLY round trip, bisection, and both limits.
+│   │   ├── world_frame.py        # Undo gsplat's world normalization on export.
+│   │   └── world_frame_test.py   # Similarity inverse and the export wiring.
 │   ├── block/                    # Block training of large scenes (doc/block_training.md).
 │   │   ├── partition.py          # Grid, tree, and covisibility-graph training blocks.
 │   │   ├── partition_test.py     # Splits, ownership, expansion, and frame assignment.
@@ -76,22 +90,9 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── file_listing_test.py      # Nested files, symlinked folders, and a missing directory.
 │   ├── gps.py                    # Capture GPS as face EXIF, UTM priors, and map alignment.
 │   ├── gps_test.py               # Track parsing, the fit, and the alignment.
-│   ├── depth_loss_schedule.py    # Linear decrease of depth_lambda_begin until refine_stop_iter.
-│   ├── depth_loss_schedule_test.py # The decay and its step tracking.
-│   ├── gsplat_world_frame.py     # Undo gsplat's world normalization on export.
-│   ├── gsplat_world_frame_test.py # Similarity inverse and the export wiring.
-│   ├── gsplat_per_image_metrics.py # Each validation image's metrics beside simple_trainer's averages.
-│   ├── gsplat_per_image_metrics_test.py # Rows, color-corrected columns, and count checks.
-│   ├── gsplat_regularization.py  # Stop regularization after refinement; anisotropy penalty.
-│   ├── gsplat_regularization_test.py # The step gate on both terms, and the anisotropy penalty.
-│   ├── gsplat_pruning.py          # Training masks and scheduled MCMC significance pruning.
-│   ├── gsplat_pruning_test.py     # Pruning settings, masks, and retained rows.
-│   ├── gsplat_pruning_gpu_test.py # CUDA scoring, subdivision, and optimizer/scene state.
 │   ├── mapping_pipeline_test.py  # Gravity levelling of the solved map.
 │   ├── panorama_database.py      # Panorama video to a cube-map rig database.
 │   ├── panorama_database_test.py # Image counts and the FFmpeg decode commands.
-│   ├── split_ply.py              # Bisect a splat PLY into parts under 2 GiB and 15M Gaussians.
-│   ├── split_ply_test.py         # PLY round trip, bisection, and both limits.
 │   └── train_gsplat_with_masks.py # simple_trainer entrypoint; reads JobParameters.
 ├── scripts/
 │   ├── run_pipeline.sh           # Host: the whole pipeline in one `docker run`.

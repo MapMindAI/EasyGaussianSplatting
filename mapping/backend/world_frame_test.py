@@ -2,7 +2,7 @@ import types
 
 import numpy as np
 
-from mapping.gsplat_world_frame import (
+from mapping.backend.world_frame import (
     _rotation_quaternion,
     capture_scene_transform,
     depth_supervision_in_normalized_frame,

@@ -6,7 +6,7 @@ from PIL import Image
 
 from gsplat_server.parameters import load_default_parameters, load_parameters
 from gsplat_server.proto import gsplat_pb2
-from mapping.gsplat_pruning import (
+from mapping.backend.pruning import (
     load_training_mask, removal_mask, validate_pruning, validate_pruning_configuration,
 )
 

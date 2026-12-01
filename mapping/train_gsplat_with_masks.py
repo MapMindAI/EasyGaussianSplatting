@@ -267,7 +267,7 @@ def save_scene_transform(trainer, result_dir):
     trainer["create_splats_with_optimizers"] = create_splats_with_optimizers
 
 
-from mapping.gsplat_world_frame import GSPLAT_EXAMPLES_DIR  # noqa: E402
+from mapping.backend.world_frame import GSPLAT_EXAMPLES_DIR  # noqa: E402
 
 sys.path.insert(0, GSPLAT_EXAMPLES_DIR)
 import gsplat  # noqa: E402
@@ -287,18 +287,18 @@ from mapping.depth.depth_maps import (  # noqa: E402
     supervised_depth,
 )
 from mapping.depth.point_cloud import POINT_CLOUD_NAME, read_point_cloud  # noqa: E402
-from mapping.depth_loss_schedule import schedule_depth_loss  # noqa: E402
+from mapping.backend.depth_loss_schedule import schedule_depth_loss  # noqa: E402
 from mapping.file_listing import files_under  # noqa: E402
-from mapping.gsplat_per_image_metrics import record_per_image_metrics  # noqa: E402
-from mapping.gsplat_regularization import (  # noqa: E402
+from mapping.backend.per_image_metrics import record_per_image_metrics  # noqa: E402
+from mapping.backend.regularization import (  # noqa: E402
     regularize_anisotropy,
     stop_regularization_after_refinement,
 )
-from mapping.gsplat_pruning import (  # noqa: E402
+from mapping.backend.pruning import (  # noqa: E402
     attach_pruning, load_training_mask, validate_pruning,
 )
 from gsplat_server.proto import gsplat_pb2  # noqa: E402
-from mapping.gsplat_world_frame import (  # noqa: E402
+from mapping.backend.world_frame import (  # noqa: E402
     capture_scene_transform,
     depth_supervision_in_normalized_frame,
     export_in_colmap_frame,

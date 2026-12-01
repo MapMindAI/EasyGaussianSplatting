@@ -66,7 +66,7 @@ The mapping pipeline levels the map so gravity is -Z; blocks are therefore
 columns over an XY grid with unbounded Z.
 
 gsplat's parser normalizes the world by a similarity it solves from the COLMAP
-model it reads (`mapping/gsplat_world_frame.py`), so each block trains in its
+model it reads (`mapping/backend/world_frame.py`), so each block trains in its
 own normalized frame. Every run saves that similarity as `scene_transform.npy`.
 Ownership is decided in the COLMAP frame, where Z is up. The merge then carries
 each block's Gaussians into the frame gsplat solves from the whole workspace,
