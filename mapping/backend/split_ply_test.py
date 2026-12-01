@@ -2,7 +2,7 @@ import os
 
 import numpy as np
 
-from mapping import split_ply
+from mapping.backend import split_ply
 
 PREAMBLE = ["ply", "format binary_little_endian 1.0"]
 PROPERTIES = ["property float x", "property float y", "property float z", "property float opacity"]

@@ -5,7 +5,7 @@ import types
 
 import pytest
 
-from mapping.gsplat_per_image_metrics import record_per_image_metrics
+from mapping.backend.per_image_metrics import record_per_image_metrics
 
 
 class Runner:

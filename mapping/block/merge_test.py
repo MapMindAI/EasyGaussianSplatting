@@ -3,7 +3,7 @@ import json
 import numpy as np
 
 from mapping.block import merge
-from mapping.gsplat_world_frame import restore_colmap_coordinates
+from mapping.backend.world_frame import restore_colmap_coordinates
 
 # Two blocks split at x = 10: block 0 owns x < 10, block 1 the rest.
 POINTS = np.array([[x, y, 0.0] for x in range(20) for y in range(10)], dtype=float)

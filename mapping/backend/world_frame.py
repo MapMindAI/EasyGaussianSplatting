@@ -16,7 +16,7 @@ import numpy as np
 
 # simple_trainer and the datasets package it imports, as gsplat ships them.
 GSPLAT_EXAMPLES_DIR = str(pathlib.Path(os.environ.get(
-    "GSPLAT_DIR", pathlib.Path(__file__).resolve().parents[1] / "third_party" / "gsplat")) / "examples")
+    "GSPLAT_DIR", pathlib.Path(__file__).resolve().parents[2] / "third_party" / "gsplat")) / "examples")
 
 
 def _rotation_quaternion(matrix):

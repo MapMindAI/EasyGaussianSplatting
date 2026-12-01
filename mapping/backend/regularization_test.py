@@ -4,7 +4,7 @@ import types
 
 import pytest
 
-from mapping.gsplat_regularization import (
+from mapping.backend.regularization import (
     ANISOTROPY_STEP_INTERVAL,
     anisotropy_loss,
     regularize_anisotropy,

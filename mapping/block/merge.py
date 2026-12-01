@@ -21,7 +21,7 @@ import numpy as np
 from scipy import spatial
 
 from mapping.block.stitching import OverlapStitching
-from mapping.gsplat_world_frame import GSPLAT_EXAMPLES_DIR, restore_colmap_coordinates
+from mapping.backend.world_frame import GSPLAT_EXAMPLES_DIR, restore_colmap_coordinates
 
 # Each block's training run, inside its workspace, as gsplat_train_blocks.sh names it.
 RUN_NAME = "gsplat_output"

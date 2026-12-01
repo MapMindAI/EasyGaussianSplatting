@@ -5,7 +5,7 @@ Splits at the median of the longer horizontal axis, over the middle 90% of
 the means so far outliers don't pick it, until every part is under both limits.
 A PLY already under them is left alone.
 
-Usage: python3 -m mapping.split_ply <point_cloud.ply> <output_dir> [--max-bytes N]
+Usage: python3 -m mapping.backend.split_ply <point_cloud.ply> <output_dir> [--max-bytes N]
 """
 import argparse
 import os
