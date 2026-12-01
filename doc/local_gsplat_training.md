@@ -107,6 +107,16 @@ scripts/gsplat_train.sh <workspace> gsplat_server/config/gsplat_train_drone.prot
   iterations=7000 strategy=STRATEGY_DEFAULT mcmc_prune_steps=[]
 ```
 
+Arguments from the first `--flag` on, `field=value` aside, go to the trainer:
+
+```bash
+scripts/gsplat_train.sh <workspace> iterations=50000 --cache_images
+```
+
+`--cache_images` decodes and undistorts every training image once into host
+RAM (about H × W × 3 bytes each) instead of on every step; masks and depths are
+still read per step.
+
 With MCMC, `min_opacity` relocates Gaussians at or below the threshold during
 refinement; `cap_max` limits the count. `prune_opa` applies only to
 DefaultStrategy.
