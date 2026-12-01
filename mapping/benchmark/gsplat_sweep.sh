@@ -55,7 +55,7 @@ for configuration in "${configurations[@]}"; do
     -e PARAMETERS="/workspace/$(repo_relative_path "${configuration}")" \
     "${DOCKER_IMAGE}" \
     bash -c 'set -euo pipefail
-source scripts/gsplat/gsplat_env.sh
+source scripts/gsplat_env.sh
 export PYTHONPATH="/workspace${PYTHONPATH:+:${PYTHONPATH}}"
 export PYTORCH_ALLOC_CONF="${PYTORCH_ALLOC_CONF:-expandable_segments:True}"
 python3 mapping/train_gsplat_with_masks.py default \

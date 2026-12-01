@@ -66,7 +66,7 @@ log "Output: ${OUTPUT_DIR}"
 log "Parameters: ${BLOCK_PARAMETERS}"
 log "Max images per block: ${MAX_IMAGES}; evaluate every: ${EVALUATE_EVERY}"
 
-source scripts/gsplat/gsplat_env.sh
+source scripts/gsplat_env.sh
 source scripts/gsplat/gsplat_runs.sh
 export PYTHONPATH="$PWD"
 

@@ -46,7 +46,7 @@ set -euo pipefail
 
 # The repo root, so mapping/ can import gsplat_server for the parameter schema.
 export PYTHONPATH="${PWD}${PYTHONPATH:+:${PYTHONPATH}}"
-source scripts/gsplat/gsplat_env.sh
+source scripts/gsplat_env.sh
 
 # --- 1. Stitch the capture into an equirectangular video --------------------
 bash scripts/insta360/insta360_stitch_video.sh "${INPUT_INSV}" "${OUTPUT_VIDEO}" "${OUTPUT_SIZE}"

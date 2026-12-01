@@ -35,7 +35,7 @@ for override in "${OVERRIDES[@]}"; do
   echo "Override: ${override}"
 done
 
-source scripts/gsplat/gsplat_env.sh
+source scripts/gsplat_env.sh
 export PYTHONPATH="$PWD"
 export PYTORCH_ALLOC_CONF=expandable_segments:True
 
