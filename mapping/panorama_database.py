@@ -316,8 +316,14 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces):
 
     image_id = 0
     writes = []
-    # cv2 releases the GIL, so the faces remap and encode in parallel.
-    with ThreadPoolExecutor(len(faces)) as pool, pycolmap.Database.open(database_path) as database:
+    with (
+        # cv2 releases the GIL, so the faces remap and encode in parallel.
+        ThreadPoolExecutor(len(faces)) as pool,
+        pycolmap.Database.open(database_path) as database,
+        # One commit: per-row commits cost a filesystem sync each, and an
+        # incomplete database is rebuilt anyway.
+        pycolmap.DatabaseTransaction(database),
+    ):
         for camera in cameras.values():
             database.write_camera(camera, use_camera_id=True)
         database.write_rig(rig, use_rig_id=True)

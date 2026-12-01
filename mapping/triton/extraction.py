@@ -68,20 +68,23 @@ def extract_features(workspace_path, local_extractor, global_extractor, num_thre
                 global_extractor.extract(image_bgr),
             )
 
-        for image_id, local, global_feature in map_with_progress(
-            extract, images, "Extracting features", num_threads
-        ):
-            database.write_keypoints(image_id, _keypoints_blob(local.keypoints))
-            database.write_descriptors(
-                image_id,
-                pycolmap.FeatureDescriptors.from_float(
-                    pycolmap.FeatureDescriptorsFloat(
-                        _FLOAT_DESCRIPTOR_TYPE, local.descriptors
-                    )
-                ),
-            )
-            image_ids.append(image_id)
-            global_features.append(global_feature)
+        # One commit: per-row commits cost a filesystem sync each, which on a
+        # network mount is slower than the inference. A rerun starts over anyway.
+        with pycolmap.DatabaseTransaction(database):
+            for image_id, local, global_feature in map_with_progress(
+                extract, images, "Extracting features", num_threads
+            ):
+                database.write_keypoints(image_id, _keypoints_blob(local.keypoints))
+                database.write_descriptors(
+                    image_id,
+                    pycolmap.FeatureDescriptors.from_float(
+                        pycolmap.FeatureDescriptorsFloat(
+                            _FLOAT_DESCRIPTOR_TYPE, local.descriptors
+                        )
+                    ),
+                )
+                image_ids.append(image_id)
+                global_features.append(global_feature)
 
     np.savez(
         global_features_path,

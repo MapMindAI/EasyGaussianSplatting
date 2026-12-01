@@ -7,6 +7,7 @@ only against themselves.
 """
 from __future__ import annotations
 
+import itertools
 import threading
 from collections import defaultdict
 from dataclasses import dataclass
@@ -26,6 +27,8 @@ from .clients import LocalFeatures
 # in tens of pairs, so re-reading its blobs per pair would dominate the stage;
 # at 512 keypoints x 256 float32 dims this bounds the cache to about 270 MB.
 _FEATURE_CACHE_SIZE = 512
+# Pairs written per database commit.
+_PAIRS_PER_COMMIT = 500
 
 
 @dataclass
@@ -173,18 +176,20 @@ def match_features(workspace_path, matcher, selection, num_threads=8):
             )
             return matches, two_view_geometry
 
-        for pair, matched in zip(
-            pairs,
-            map_with_progress(match, pairs, "Matching", num_threads),
-            strict=True,
-        ):
-            if matched is None:
-                continue
-            matches, two_view_geometry = matched
-            with database_lock:
-                database.write_matches(*pair, matches)
-                database.write_two_view_geometry(*pair, two_view_geometry)
-            num_pairs_written += 1
+        results = zip(
+            pairs, map_with_progress(match, pairs, "Matching", num_threads), strict=True
+        )
+        # Committed in batches: a commit per pair costs a filesystem sync each,
+        # while an interrupted run still resumes from the last batch.
+        while batch := list(itertools.islice(results, _PAIRS_PER_COMMIT)):
+            with database_lock, pycolmap.DatabaseTransaction(database):
+                for pair, matched in batch:
+                    if matched is None:
+                        continue
+                    matches, two_view_geometry = matched
+                    database.write_matches(*pair, matches)
+                    database.write_two_view_geometry(*pair, two_view_geometry)
+                    num_pairs_written += 1
 
     logging.info(f"Wrote matches for {num_pairs_written} of {len(pairs)} pairs")
     return num_pairs_written
