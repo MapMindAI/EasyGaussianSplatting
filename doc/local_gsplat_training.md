@@ -80,7 +80,7 @@ The named Torch-cache volume preserves downloaded model weights between runs.
 
 To train every workspace (a subfolder holding `sparse/0`) under a folder in
 turn, run `scripts/gsplat_train_workspaces.sh <folder> [--parameters parameters.proto.txt] [--run-name gsplat_output]`.
-Each trains into `<workspace>/<run name>`; one with a checkpoint there is
+Each trains into `<workspace>/<run name>` without a trajectory video; one with a checkpoint there is
 skipped, so running again resumes, and a failure doesn't stop the rest.
 
 Use `easygaussiansplatting:dev` in place of the published image when you built
