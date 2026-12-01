@@ -7,6 +7,7 @@ to load "<data_dir>/masks/<image_name>.png" alongside each image. Takes
 simple_trainer's own arguments, plus --job_parameters and --skip_render_images.
 """
 import concurrent.futures
+import functools
 import os
 import pathlib
 import runpy
@@ -95,19 +96,18 @@ def resize_images(image_dir, resized_dir, factor):
             future.result()
 
 
-def read_grayscale_as_rgb(colmap_module):
-    """Give gsplat's COLMAP loader grayscale images as three channels.
+def with_imageio(module_globals, **replacements):
+    """Swap a module's `imageio` for a copy with some functions replaced."""
+    module_globals["imageio"] = types.SimpleNamespace(**{**vars(module_globals["imageio"]), **replacements})
+
+
+def read_images_as_rgb(colmap_module):
+    """Give gsplat's COLMAP loader every image as three channels.
 
     It keeps `[..., :3]` of each image it reads, which crops a grayscale
     image's width to 3 pixels instead of selecting channels.
     """
-    imageio = colmap_module.imageio
-
-    def imread(path, *arguments, **keywords):
-        image = imageio.imread(path, *arguments, **keywords)
-        return np.repeat(image[..., None], 3, axis=-1) if image.ndim == 2 else image
-
-    colmap_module.imageio = types.SimpleNamespace(imread=imread, imwrite=imageio.imwrite)
+    with_imageio(vars(colmap_module), imread=functools.partial(colmap_module.imageio.imread, pilmode="RGB"))
 
 
 def downsample_images(parser_class):
@@ -401,9 +401,7 @@ def load_job_parameters():
 
 def skip_render_images(trainer_globals):
     """Drop eval's side-by-side render PNGs, seconds each at full resolution; the metrics stay."""
-    imageio = trainer_globals["imageio"]
-    trainer_globals["imageio"] = types.SimpleNamespace(
-        imwrite=lambda *arguments, **keywords: None, get_writer=imageio.get_writer)
+    with_imageio(trainer_globals, imwrite=lambda *arguments, **keywords: None)
 
 
 original_cli = gsplat.distributed.cli
@@ -434,7 +432,7 @@ if parameters is not None and parameters.anisotropy_reg_weight > 0:
         strategy_classes, parameters.anisotropy_reg_weight, parameters.max_scale_ratio)
 if parameters is not None and parameters.HasField("background_color"):
     composite_over_background(gsplat.rendering, parameters.background_color)
-read_grayscale_as_rgb(datasets.colmap)
+read_images_as_rgb(datasets.colmap)
 downsample_images(Parser)
 if parameters is None or masking_enabled(parameters):
     attach_masks(Dataset)

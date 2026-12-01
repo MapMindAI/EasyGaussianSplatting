@@ -139,7 +139,7 @@ PPISP phases that freeze Gaussians skip pruning callbacks.
 
 A `data_factor` above 1 trains on `<workspace>/images_<data_factor>/`, which
 the first run writes from `images/`.
-Grayscale images train as three equal channels.
+Grayscale and palette images train as RGB.
 
 Calling `mapping/train_gsplat_with_masks.py` directly does not generate masks
 or depth; `scripts/gsplat_train.sh` does both when the parameters ask for them,

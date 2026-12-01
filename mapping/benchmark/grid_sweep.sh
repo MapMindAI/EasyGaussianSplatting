@@ -9,13 +9,8 @@
 set -euo pipefail
 
 USAGE="Usage: $0 <workspace> [parameters.proto.txt] [--evaluate-every N] field=value[,value...] ..."
-if [ $# -lt 2 ]; then
-  echo "${USAGE}" >&2
-  exit 1
-fi
-
+WORKSPACE_ARGUMENT=${1:?${USAGE}}
 source "$(dirname "${BASH_SOURCE[0]}")/sweep_common.sh"
-WORKSPACE_ARGUMENT="$1"
 shift
 EVALUATE_EVERY=8
 ARGUMENTS=()
