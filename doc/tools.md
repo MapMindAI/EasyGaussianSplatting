@@ -331,6 +331,10 @@ decreasing to `depth_lambda_final` at `refine_stop_iter` is
 `depth_lambda_begin=0.1 depth_lambda_final=0.01`, and `run_depth=false` trains
 without depth.
 
+Trainer flags after the axes, such as `--cache_images`, go to every run; they
+are not part of the run names, so a finished run is not retrained when they
+change.
+
 `mapping/benchmark/evaluate_sweep.sh` re-evaluates every run of such a sweep,
 or every `gsplat_output_*` run when given the workspace itself, from its final
 checkpoint with another `test_every`, without retraining, into

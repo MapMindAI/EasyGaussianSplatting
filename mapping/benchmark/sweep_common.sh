@@ -4,7 +4,8 @@
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # Set WORKSPACE_PATH, PARAMETERS_FILE, and SWEEP_DIR=<workspace>/<sweep_name>.
-# The caller sets SWEEP_RUN_COUNT, the number of train_sweep_run calls, for the progress.
+# The caller sets SWEEP_RUN_COUNT, the number of train_sweep_run calls, for the
+# progress, and SWEEP_TRAINER_FLAGS, the trainer flags every run gets.
 # Usage: start_sweep <sweep_name> <workspace> [parameters.proto.txt]
 start_sweep() {
   WORKSPACE_PATH="$(cd "$2" && pwd)"
@@ -38,7 +39,7 @@ train_sweep_run() {
   echo "=== ${progress} ${name}"
   mkdir -p "${run_dir}"
   bash "${REPO_ROOT}/scripts/gsplat_train.sh" "${WORKSPACE_PATH}" "${PARAMETERS_FILE}" "${run_dir}" \
-    "$@" --skip_render_images || status=$?
+    "$@" --skip_render_images "${SWEEP_TRAINER_FLAGS[@]}" || status=$?
   printf 'exit_status %d\nwall_seconds %d\n' \
     "${status}" "$((SECONDS - start_seconds))" >"${run_dir}/sweep_status.txt"
   if [ "${status}" -ne 0 ]; then
