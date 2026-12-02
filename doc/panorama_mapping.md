@@ -44,7 +44,7 @@ and solves the scene with global SfM (GLOMAP):
 
 A re-run picks up where the last one stopped through the first three stages:
 the database is kept when it holds the requested number of sampled cube-face
-images, extraction is skipped once the
+images, its GPS priors are kept once written, extraction is skipped once the
 sidecar is written, and matching skips the pairs the database already holds a
 two-view geometry for. Global mapping always reruns, overwriting `sparse/`: it
 is the cheap stage, and it is where levelling and GPS alignment happen, so
@@ -121,11 +121,12 @@ The workspace ends up holding `images/<face>/`, `database.db`,
 
 ## Georeferencing with the capture's GPS
 
-Mapping reads GPS EXIF from sampled `images/front/*.jpg` files. For a video
-whose faces have no GPS, it first writes GPS EXIF to every face from the DJI
-SRT beside the video (same basename) or, failing that, the matching Insta360
-LRV under the workspace, interpolated to each frame's time. The camera number
-may differ between the MP4 and LRV:
+The database stage reads each video's DJI SRT beside it (same basename) or,
+failing that, the matching Insta360 LRV under the workspace, interpolated to
+each frame's time, and writes it into each face's EXIF and the position priors.
+The mapping stage reads the track back from `images/front/*.jpg`, or from the
+SRT or LRV for faces written without GPS. The camera number may differ between
+the MP4 and LRV:
 
 ```
 VID_20260904_155849_00_009.mp4

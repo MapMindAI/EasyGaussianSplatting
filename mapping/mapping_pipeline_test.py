@@ -23,7 +23,7 @@ from mapping.mapping_pipeline import (  # noqa: E402
     read_capture_tracks,
 )
 from mapping import gps  # noqa: E402
-from mapping.panorama_database import DEFAULT_FACES, RIG_DOWN, SampledVideo  # noqa: E402
+from mapping.panorama_database import RIG_DOWN, SampledVideo  # noqa: E402
 
 WORLD_DOWN = np.array([0.0, 0.0, -1.0])
 
@@ -54,10 +54,10 @@ def test_image_exif_takes_precedence_over_srt_and_lrv(tmp_path, monkeypatch):
     (tmp_path / "VID_20260904_155849_00_009.srt").touch()
     (tmp_path / "LRV_20260904_155849_01_009.lrv").touch()
     fixes = [gps.GpsFix(0.0, 31.0, 120.0, 5.0)]
-    monkeypatch.setattr(gps, "read_image_fixes", lambda *args: fixes)
-    monkeypatch.setattr(gps, "write_image_fixes", lambda *args: pytest.fail("EXIF was rewritten"))
+    monkeypatch.setattr(gps, "read_image_fixes", lambda *args: {0: fixes[0]})
+    monkeypatch.setattr(gps, "sampled_fixes", lambda *args: pytest.fail("SRT or LRV was read"))
 
-    track = read_capture_tracks(tmp_path, [SampledVideo(video, 0, 1, 0.5)], DEFAULT_FACES)
+    track = read_capture_tracks(tmp_path, [SampledVideo(video, 0, 1, 0.5)])
 
     assert track.sources == [tmp_path / "images" / "front"]
     assert track.position_at_frame(0) == pytest.approx(gps.GpsTrack(fixes).positions[0])
@@ -67,33 +67,28 @@ def test_image_exif_takes_precedence_over_srt_and_lrv(tmp_path, monkeypatch):
     ("DJI_20261026132413_0024_D.mp4", "DJI_20261026132413_0024_D.SRT", "read_srt_fixes"),
     ("VID_20260904_155849_00_009.mp4", "LRV_20260904_155849_01_009.lrv", "read_fixes"),
 ])
-def test_srt_or_lrv_gps_is_written_to_the_images_then_read_back(
+def test_srt_or_lrv_gps_is_read_when_the_images_carry_none(
         tmp_path, monkeypatch, video_name, source_name, reader):
     video = tmp_path / video_name
     video.touch()
     source = tmp_path / source_name
     source.touch()
     fixes = [gps.GpsFix(0.0, 31.0, 120.0, 5.0)]
-    monkeypatch.setattr(gps, "read_image_fixes", lambda *args: [])
+    monkeypatch.setattr(gps, "read_image_fixes", lambda *args: {})
     monkeypatch.setattr(gps, reader, lambda path: fixes if path == source else None)
 
-    def write_image_fixes(image_directory, faces, sampled_video, source_fixes):
-        assert (image_directory, faces, source_fixes) == (tmp_path / "images", DEFAULT_FACES, fixes)
-        return source_fixes
-
-    monkeypatch.setattr(gps, "write_image_fixes", write_image_fixes)
-
-    track = read_capture_tracks(tmp_path, [SampledVideo(video, 0, 1, 0.5)], DEFAULT_FACES)
+    track = read_capture_tracks(tmp_path, [SampledVideo(video, 0, 1, 0.5)])
 
     assert track.sources == [source]
+    assert track.position_at_frame(0) == pytest.approx(gps.GpsTrack(fixes).positions[0])
 
 
 def test_a_video_without_any_gps_source_is_left_unaligned(tmp_path, monkeypatch):
     video = tmp_path / "DJI_20261026132413_0024_D.mp4"
     video.touch()
-    monkeypatch.setattr(gps, "read_image_fixes", lambda *args: [])
+    monkeypatch.setattr(gps, "read_image_fixes", lambda *args: {})
 
-    assert read_capture_tracks(tmp_path, [SampledVideo(video, 0, 1, 0.5)], DEFAULT_FACES) is None
+    assert read_capture_tracks(tmp_path, [SampledVideo(video, 0, 1, 0.5)]) is None
 
 
 class Frame:

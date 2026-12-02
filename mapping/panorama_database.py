@@ -110,8 +110,15 @@ def face_camera(camera_id, face_size):
     return camera
 
 
-def focal_length_exif_segment():
-    """A JPEG APP1 segment carrying FOCAL_LENGTH_IN_35MM_FORMAT."""
+def _degrees_minutes_seconds(degrees):
+    degrees = abs(degrees)
+    minutes = (degrees - int(degrees)) * 60
+    return (float(int(degrees)), float(int(minutes)), (minutes - int(minutes)) * 60)
+
+
+def exif_segment(fix=None):
+    """A JPEG APP1 segment carrying FOCAL_LENGTH_IN_35MM_FORMAT and, given a GPS
+    fix (latitude, longitude, altitude), its position."""
     from PIL import ExifTags, Image
 
     exif = Image.Exif()
@@ -119,6 +126,15 @@ def focal_length_exif_segment():
         ExifTags.Base.FocalLength: float(FOCAL_LENGTH_IN_35MM_FORMAT),
         ExifTags.Base.FocalLengthIn35mmFilm: FOCAL_LENGTH_IN_35MM_FORMAT,
     }
+    if fix is not None:
+        exif[ExifTags.IFD.GPSInfo] = {
+            ExifTags.GPS.GPSLatitudeRef: "N" if fix.latitude >= 0 else "S",
+            ExifTags.GPS.GPSLatitude: _degrees_minutes_seconds(fix.latitude),
+            ExifTags.GPS.GPSLongitudeRef: "E" if fix.longitude >= 0 else "W",
+            ExifTags.GPS.GPSLongitude: _degrees_minutes_seconds(fix.longitude),
+            ExifTags.GPS.GPSAltitudeRef: b"\x00" if fix.altitude >= 0 else b"\x01",
+            ExifTags.GPS.GPSAltitude: abs(float(fix.altitude)),
+        }
     payload = exif.tobytes()
     return b"\xff\xe1" + (len(payload) + 2).to_bytes(2, "big") + payload
 
@@ -228,8 +244,8 @@ def iter_panorama_frames(video_path, frame_rate):
         sys.exit(f"FFmpeg failed to decode {video_path}; see its error above")
 
 
-def write_face(path, panorama, remap, exif_segment):
-    """Writes the face as a JPEG with `exif_segment`, then evicts it from the
+def write_face(path, panorama, remap, segment):
+    """Writes the face as a JPEG with the EXIF `segment`, then evicts it from the
     page cache: on a network mount, written pages queue faster than they flush
     and count toward the container's memory limit until they do."""
     face = cv2.remap(panorama, *remap, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
@@ -239,7 +255,7 @@ def write_face(path, panorama, remap, exif_segment):
     jpeg = jpeg.tobytes()
     with open(path, "wb") as file:
         # The EXIF segment follows the start-of-image marker.
-        file.write(jpeg[:2] + exif_segment + jpeg[2:])
+        file.write(jpeg[:2] + segment + jpeg[2:])
         file.flush()
         os.fsync(file.fileno())
         os.posix_fadvise(file.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
@@ -278,10 +294,12 @@ def expected_image_count(videos, faces):
     return panorama_count * len(faces)
 
 
-def build_database(video_paths, workspace_path, frame_rate, face_size, faces):
+def build_database(video_paths, workspace_path, frame_rate, face_size, faces,
+                   frame_fixes):
     """Writes `<workspace_path>/images/<face>/` and a `database.db` holding one
     camera per face, the rig mounting them, and one frame per panorama. A
     `face_size` of None takes the first video's `default_face_size`.
+    `frame_fixes` maps frame indices to the GPS fix their faces' EXIF carries.
 
     Returns without touching a complete database: later stages write their own
     output into that same file, so rebuilding it would throw their work away.
@@ -330,7 +348,6 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces):
 
     image_id = 0
     writes = []
-    exif_segment = focal_length_exif_segment()
     with (
         # cv2 releases the GIL, so the faces remap and encode in parallel.
         ThreadPoolExecutor(len(faces)) as pool,
@@ -366,10 +383,11 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces):
                 # The previous frame's faces encoded while FFmpeg decoded this one.
                 for write in writes:
                     write.result()
+                segment = exif_segment(frame_fixes.get(frame_index))
                 writes = [
                     pool.submit(
                         write_face, images_dir / image_name(face, frame_index),
-                        panorama, remaps[face], exif_segment,
+                        panorama, remaps[face], segment,
                     )
                     for face in faces
                 ]

@@ -189,35 +189,48 @@ def read_source_fixes(video_path, search_path):
     return (lrv_path, gps.read_fixes(lrv_path)) if lrv_path is not None else None
 
 
-def read_capture_tracks(workspace_path, videos, faces):
-    """Each video's GPS track from its reference-face EXIF.
+def source_frame_fixes(workspace_path, video):
+    """The video's SRT or LRV, and its fix at each sampled frame by frame
+    index; None without either."""
+    found = read_source_fixes(video.path, workspace_path)
+    if found is None:
+        return None
+    source, fixes = found
+    return source, gps.sampled_fixes(video, fixes)
 
-    A video whose faces carry no GPS has it written there first from its SRT or
-    LRV, so the faces keep it for whatever else reads them.
-    """
+
+def image_or_source_frame_fixes(workspace_path, video):
+    """The video's reference-face EXIF fixes by frame index, else its SRT or
+    LRV's, with their source; None without any."""
+    reference_directory = workspace_path / "images" / REFERENCE_FACE
+    fixes = gps.read_image_fixes(
+        reference_directory, video.start_frame_index, video.stop_frame_index,
+        video.seconds_per_frame,
+    )
+    return (reference_directory, fixes) if fixes else source_frame_fixes(workspace_path, video)
+
+
+def read_capture_tracks(workspace_path, videos):
+    return capture_tracks(
+        videos, [image_or_source_frame_fixes(workspace_path, video) for video in videos]
+    )
+
+
+def capture_tracks(videos, video_fixes):
+    """The GPS tracks of `videos`, from each one's (source, fixes by frame
+    index), or None for a video without GPS."""
     tracks = []
-    image_directory = workspace_path / "images"
-    reference_directory = image_directory / REFERENCE_FACE
-    for video in videos:
-        source = reference_directory
-        fixes = gps.read_image_fixes(
-            reference_directory, video.start_frame_index, video.stop_frame_index,
-            video.seconds_per_frame,
-        )
+    for video, found in zip(videos, video_fixes, strict=True):
+        if found is None:
+            logging.warning(
+                f"No image GPS, SRT or matching LRV for {video.path}; skipping GPS alignment"
+            )
+            continue
+        source, fixes = found
         if not fixes:
-            found = read_source_fixes(video.path, workspace_path)
-            if found is None:
-                logging.warning(
-                    f"No image GPS, SRT or matching LRV for {video.path}; skipping GPS alignment"
-                )
-                continue
-            source, source_fixes = found
-            fixes = gps.write_image_fixes(image_directory, faces, video, source_fixes)
-            logging.info(f"Wrote GPS EXIF from {source} to {len(fixes)} frames of {video.path}")
-            if not fixes:
-                logging.warning(f"{source} has no fix near any frame of {video.path}")
-                continue
-        video_track = gps.GpsTrack(fixes)
+            logging.warning(f"{source} has no fix near any frame of {video.path}")
+            continue
+        video_track = gps.GpsTrack(fixes.values())
         logging.info(
             f"Read {len(video_track)} GPS fixes over {video_track.duration:.1f} s "
             f"for {video.path}, projected to EPSG:{video_track.epsg}"
@@ -247,7 +260,7 @@ def run_pipeline(workspace_path, triton_url, selection, frame_rate=2.0,
         run_feature_stages(workspace_path, triton_url, selection,
                            keypoint_threshold, match_threshold, num_threads)
     if stage in ("all", "mapping"):
-        return run_mapping_stage(workspace_path, frame_rate, faces)
+        return run_mapping_stage(workspace_path, frame_rate)
     return None
 
 
@@ -260,12 +273,24 @@ def discover_required_videos(workspace_path):
 
 def run_database_stage(workspace_path, frame_rate, face_size, faces):
     video_paths = discover_required_videos(workspace_path)
+    videos = sampled_videos(video_paths, frame_rate)
+    # Read once, for both the faces' EXIF and the position priors.
+    video_fixes = [source_frame_fixes(workspace_path, video) for video in videos]
+    frame_fixes = {
+        frame_index: fix
+        for found in video_fixes if found is not None
+        for frame_index, fix in found[1].items()
+    }
     logging.info(f"Stage 1/4: cube-map database from {len(video_paths)} videos")
-    videos = build_database(video_paths, workspace_path, frame_rate, face_size, faces)
-    logging.info("Reading GPS tracks")
-    track = read_capture_tracks(workspace_path, videos, faces)
+    build_database(video_paths, workspace_path, frame_rate, face_size, faces, frame_fixes)
+    database_path = workspace_path / "database.db"
+    with pycolmap.Database.open(database_path) as database:
+        if database.num_pose_priors():
+            logging.info(f"{database_path} already holds GPS priors, keeping them")
+            return
+    track = capture_tracks(videos, video_fixes)
     if track is not None:
-        gps.write_pose_priors(workspace_path / "database.db", track, None)
+        gps.write_pose_priors(database_path, track, None)
 
 
 def run_feature_stages(workspace_path, triton_url, selection,
@@ -292,12 +317,12 @@ def run_feature_stages(workspace_path, triton_url, selection,
     )
 
 
-def run_mapping_stage(workspace_path, frame_rate, faces):
+def run_mapping_stage(workspace_path, frame_rate):
     # The GPS the database stage wrote to the faces, read without touching the
     # database.
     videos = sampled_videos(discover_required_videos(workspace_path), frame_rate)
     logging.info("Reading GPS tracks")
-    track = read_capture_tracks(workspace_path, videos, faces)
+    track = read_capture_tracks(workspace_path, videos)
     # Always resolved, unlike the stages above: it is the cheap one, and it is
     # where levelling and GPS alignment happen, so a rerun has to redo it for a
     # changed track or a changed alignment to reach the saved model.
