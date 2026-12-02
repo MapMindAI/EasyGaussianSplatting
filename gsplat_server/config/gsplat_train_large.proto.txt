@@ -22,7 +22,7 @@ reset_every: 6000
 # Densification strategy: STRATEGY_DEFAULT or STRATEGY_MCMC.
 strategy: STRATEGY_MCMC
 # MCMC only: Gaussian count to converge to. Ignored by STRATEGY_DEFAULT.
-cap_max: 20000000
+cap_max: 30000000
 
 # Keep the most significant 90% at each step, then let MCMC regrow to cap_max.
 # Lowering cap_max to match instead (20M -> 16.2M) beat training directly at
