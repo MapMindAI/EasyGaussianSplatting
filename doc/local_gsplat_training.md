@@ -115,8 +115,8 @@ scripts/gsplat_train.sh <workspace> iterations=50000 --cache_images
 
 `--cache_images` loads every training image into host RAM once instead of on
 every step (H × W × 3 bytes each), with its training mask when masking is on
-(H × W bytes) and its filtered depth map when the depth loss is on (2 bytes per
-depth-map pixel).
+(H × W / 8 bytes, bit-packed) and its filtered depth map when the depth loss is
+on (2 bytes per depth-map pixel).
 
 With MCMC, `min_opacity` relocates Gaussians at or below the threshold during
 refinement; `cap_max` limits the count. `prune_opa` applies only to

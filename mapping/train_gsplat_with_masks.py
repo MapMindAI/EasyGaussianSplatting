@@ -62,20 +62,28 @@ def attach_masks(dataset_class):
             return None
         return load_training_mask(self.parser.data_dir, image_name, (width, height))
 
+    def packed_training_mask(self, item):
+        # Bit-packed: a bool per pixel would rival the image cache itself.
+        mask = training_mask(self, item, *self.images[item].shape[:2])
+        return None if mask is None else np.packbits(mask)
+
     def __getitem__(self, item):
         data = original_getitem(self, item)
         height, width = data["image"].shape[:2]
-        mask = (self.training_masks[item] if self.training_masks is not None
-                else training_mask(self, item, height, width))
+        if self.training_masks is None:
+            mask = training_mask(self, item, height, width)
+        elif self.training_masks[item] is None:
+            mask = None
+        else:
+            bits = np.unpackbits(self.training_masks[item], count=height * width)
+            mask = bits.reshape(height, width).view(bool)
         if mask is not None:
             assert self.patch_size is None, "masks are not cropped along with patches"
             data["mask"] = torch.from_numpy(mask)
         return data
 
     dataset_class.__getitem__ = __getitem__
-    cache_with_images(
-        dataset_class, "training_masks",
-        lambda self, item: training_mask(self, item, *self.images[item].shape[:2]))
+    cache_with_images(dataset_class, "training_masks", packed_training_mask)
 
 
 def resize_image(source_path, resized_path, factor):
