@@ -118,6 +118,17 @@ every step (H × W × 3 bytes each), with its training mask when masking is on
 (H × W / 8 bytes, bit-packed) and its filtered depth map when the depth loss is
 on (2 bytes per depth-map pixel).
 
+When the workspace sits on a slow network mount, set `GSPLAT_LOCAL_DIR` to a
+local-disk directory (not a `tmpfs`, which counts as RAM): `gsplat_train.sh`
+copies `images*/`, `masks/`, `depths/`, `sparse/`, and `depth_points.ply` to
+`$GSPLAT_LOCAL_DIR/<workspace name>` after segmentation and depth, skipping
+files an earlier run copied, and trains from there. Results still go to
+`result_dir`.
+
+```bash
+GSPLAT_LOCAL_DIR=/tmp/gsplat_inputs scripts/gsplat_train.sh <workspace>
+```
+
 With MCMC, `min_opacity` relocates Gaussians at or below the threshold during
 refinement; `cap_max` limits the count. `prune_opa` applies only to
 DefaultStrategy.
