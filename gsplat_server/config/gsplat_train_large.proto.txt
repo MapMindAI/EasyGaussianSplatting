@@ -1,0 +1,61 @@
+# Determined by the benchmark running in https://github.com/MapMindAI/EasyGaussianSplatting/pull/47
+#  using a data set of 1k panorama images (6k cube images), of various height and detail levels.
+#
+# 1. reference to https://github.com/MapMindAI/EasyGaussianSplatting/pull/45, the current gsplat
+#    code has bug, when cap_max of MCMC went large, mostly came from re-localization of points.
+#    As a result, we need to manage to decrease the re-localization count. we could
+#    * decrease the learning rates.
+#    * decrease opacity_reg_weight and scale_reg_weight.
+
+
+# Number of optimization steps and evaluation/save schedule.
+iterations: 80000
+# Hold out every test_every-th image for the final evaluation; raise it on large captures.
+test_every: 64
+# COLMAP image downsample factor used by the trainer.
+data_factor: 1
+
+refine_stop_iter: 70000
+refine_every: 200
+reset_every: 6000
+
+# Densification strategy: STRATEGY_DEFAULT or STRATEGY_MCMC.
+strategy: STRATEGY_MCMC
+# MCMC only: Gaussian count to converge to. Ignored by STRATEGY_DEFAULT.
+cap_max: 20000000
+
+# Keep the most significant 90% at each step, then let MCMC regrow to cap_max.
+# Lowering cap_max to match instead (20M -> 16.2M) beat training directly at
+# that cap_max in PSNR and SSIM (wiki: Benchmark - MCMC Significance Pruning).
+mcmc_prune_stop_iter: 65000
+mcmc_prune_every: 5000
+mcmc_prune_keep_cap_max: true
+
+# Spherical-harmonic degree for view-dependent colour.
+sh_degree: 0
+# Weight of the SSIM term in the loss; the rest is L1. 0.5 beat gsplat's 0.2
+# on every metric at no cost.
+ssim_lambda: 0.5
+# Packed rasterization: less GPU memory, slightly slower.
+packed: false
+
+
+# Generate masks before training when none are supplied.
+# Mask R-CNN masks people; U²-Net (models/skyseg.onnx) masks sky.
+mask_people: false
+mask_sky: false
+# Colour the splats are composited over, in [0, 1] per channel. Leave it out
+# and gsplat renders onto black instead. See doc/gsplat_server.md.
+background_color { red: 1.0 green: 1.0 blue: 1.0 }
+
+# Predict depth with VGGT-Omega and supervise training on it, when the
+# upload carried no depths/ of its own. Off by default: it costs another pass
+# over the images and needs the depth model served alongside the others.
+run_depth: true
+# Weight of the depth term in the loss. 0.003 scored best in the depth weight
+# sweeps; from 0.01 up it costs PSNR (wiki: Benchmark - Depth Weight Sweep).
+depth_lambda_begin: 0.003
+# Voxel edge of the merged depth cloud, as a fraction of the scene scale.
+depth_voxel_factor: 0.001
+# Depth confidence floor for both the merged cloud and the depth term.
+depth_min_confidence: 0.9
