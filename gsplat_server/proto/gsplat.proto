@@ -124,7 +124,7 @@ message JobParameters {
   reserved 43;
   // MCMC only: first iteration at which significance pruning runs.
   int32 mcmc_prune_start_iter = 48;
-  // Last iteration at which significance pruning runs.
+  // Last iteration at which significance pruning may run, inclusive.
   int32 mcmc_prune_stop_iter = 49;
   // Number of iterations between pruning passes; 0 disables pruning.
   int32 mcmc_prune_every = 50;

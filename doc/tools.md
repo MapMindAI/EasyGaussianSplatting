@@ -324,9 +324,9 @@ mapping/benchmark/grid_sweep.sh data/panorama [parameters.proto.txt] [--evaluate
   opacities_lr=0.1,0.05,0.01 min_opacity=0.01,0.1 opacity_reg_weight=0.001,0.01
 ```
 
-Each value replaces the base file's. Pruning at 15000 and 25000 against at
-15000 alone is `mcmc_prune_start_iter=15000 mcmc_prune_stop_iter=25000
-mcmc_prune_every=10000,20000`. A depth weight
+Each value replaces the base file's.
+`mcmc_prune_start_iter=15000 mcmc_prune_stop_iter=25000 mcmc_prune_every=10000,20000`
+compares pruning at 15000 and 25000 with pruning at 15000 alone. A depth weight
 decreasing to `depth_lambda_final` at `refine_stop_iter` is
 `depth_lambda_begin=0.1 depth_lambda_final=0.01`, and `run_depth=false` trains
 without depth.

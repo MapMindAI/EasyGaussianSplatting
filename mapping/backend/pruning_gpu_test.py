@@ -49,7 +49,8 @@ def test_pruning_preserves_adam_and_scene_state_while_mcmc_continues(tmp_path, m
     from gsplat.strategy import MCMCStrategy
 
     parameters = load_default_parameters()
-    parameters.mcmc_prune_start_iter, parameters.mcmc_prune_stop_iter = 2, 4
+    parameters.mcmc_prune_start_iter = 2
+    parameters.mcmc_prune_stop_iter = 4
     parameters.mcmc_prune_every = 2
     parameters.mcmc_prune_keep_fraction = 0.5
 

@@ -88,9 +88,8 @@ cap_max: 500000
 # 0.05 and 0.1 crashed with opacity_reg_weight on in the opacity grid sweep.
 min_opacity: 0.01
 
-# MCMC only: prune at mcmc_prune_start_iter and every mcmc_prune_every iterations
-# until mcmc_prune_stop_iter; mcmc_prune_every 0 disables it.
-mcmc_prune_start_iter: 15000
+# MCMC only: mcmc_prune_every 0 disables significance pruning.
+mcmc_prune_start_iter: 5000
 mcmc_prune_stop_iter: 25000
 mcmc_prune_every: 0
 mcmc_prune_keep_fraction: 0.9

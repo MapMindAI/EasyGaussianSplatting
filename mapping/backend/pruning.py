@@ -14,7 +14,6 @@ MAXIMUM_REGION_HITS = 1_000_000
 
 
 def pruning_steps(parameters):
-    """Completed iterations after which to prune; empty when mcmc_prune_every is 0."""
     if parameters.mcmc_prune_every <= 0:
         return range(0)
     return range(parameters.mcmc_prune_start_iter, parameters.mcmc_prune_stop_iter + 1,
@@ -24,7 +23,7 @@ def pruning_steps(parameters):
 def validate_pruning(parameters):
     if parameters.mcmc_prune_every < 0:
         raise ValueError("mcmc_prune_every must be nonnegative")
-    if not parameters.mcmc_prune_every:
+    if not pruning_steps(parameters):
         return
     if parameters.strategy != gsplat_pb2.STRATEGY_MCMC:
         raise ValueError("significance pruning requires STRATEGY_MCMC")
@@ -176,7 +175,7 @@ def attach_pruning(trainer, parameters):
         validate_pruning_configuration(configuration, self.world_size)
         scoring_views = min(parameters.mcmc_prune_scoring_views, len(self.trainset))
         original_step = configuration.strategy.step_post_backward
-        steps = frozenset(pruning_steps(parameters))
+        steps = pruning_steps(parameters)
 
         def step_post_backward(params, optimizers, state, step, info, lr, scene=None):
             original_step(params=params, optimizers=optimizers, state=state, step=step,
