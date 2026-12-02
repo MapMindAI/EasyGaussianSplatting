@@ -325,11 +325,11 @@ mapping/benchmark/grid_sweep.sh data/panorama [parameters.proto.txt] [--evaluate
 ```
 
 A repeated field's value joins its entries with `+`, so
-`mcmc_prune_steps=10000+20000,15000` is two runs, one pruning twice. Entries
-append to the base file's, so sweep it over a base without `mcmc_prune_steps`
-(not `gsplat_train_drone.proto.txt`). A depth weight decreasing to `depth_lambda_final` at
-`refine_stop_iter` is `depth_lambda_begin=0.1 depth_lambda_final=0.01`, and
-`run_depth=false` trains without depth.
+`mcmc_prune_steps=10000+20000,15000` is two runs, one pruning twice. Each
+value replaces the base file's, repeated fields included. A depth weight
+decreasing to `depth_lambda_final` at `refine_stop_iter` is
+`depth_lambda_begin=0.1 depth_lambda_final=0.01`, and `run_depth=false` trains
+without depth.
 
 `mapping/benchmark/evaluate_sweep.sh` re-evaluates every run of such a sweep,
 or every `gsplat_output_*` run when given the workspace itself, from its final

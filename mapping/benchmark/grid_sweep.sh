@@ -45,11 +45,12 @@ for axis in "${AXES[@]}"; do
   SWEEP_RUN_COUNT=$((SWEEP_RUN_COUNT * ${#values[@]}))
 done
 
-# Usage: train_combinations <axis index> <name so far> <overrides so far>
+# Usage: train_combinations <axis index> <name so far> [field=value so far...]
 train_combinations() {
-  local index="$1" name="$2" overrides="$3"
+  local index="$1" name="$2"
+  shift 2
   if [ "${index}" -eq "${#AXES[@]}" ]; then
-    train_sweep_run "${name}" "${overrides}"
+    train_sweep_run "${name}" "$@"
     return
   fi
   local field="${AXES[index]%%=*}" values value
@@ -57,13 +58,12 @@ train_combinations() {
   for value in "${values[@]}"; do
     local setting="${value}"
     [[ "${value}" == *+* ]] && setting="[${value//+/, }]"
-    train_combinations "$((index + 1))" "${name:+${name}__}${field}_${value}" \
-      "${overrides:+${overrides}
-}${field}: ${setting}"
+    train_combinations "$((index + 1))" "${name:+${name}__}${field}_${value}" "$@" \
+      "${field}=${setting}"
   done
 }
 
-train_combinations 0 "" ""
+train_combinations 0 ""
 
 bash "${REPO_ROOT}/mapping/benchmark/evaluate_sweep.sh" "${SWEEP_DIR}" "${EVALUATE_EVERY}" "${WORKSPACE_PATH}"
 echo "Sweep written to ${SWEEP_DIR}"
