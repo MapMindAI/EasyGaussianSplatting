@@ -5,7 +5,7 @@
 #
 # The workspace holds images/ and sparse/0/. The parameters file is layered over
 # gsplat_server/config/gsplat_train_defaults.proto.txt, and each field=value
-# argument (text-format value, e.g. iterations=7000 or mcmc_prune_steps=[5000,15000])
+# argument (text-format value, e.g. iterations=7000 or strategy=STRATEGY_DEFAULT)
 # replaces that field, wherever it appears in the arguments; mask_people and mask_sky
 # generate masks before training, then run_depth generates VGGT-Omega depths for
 # images without one and their merged point cloud. Results default to

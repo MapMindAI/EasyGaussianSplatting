@@ -168,7 +168,7 @@ With MCMC, `min_opacity` relocates Gaussians at or below the threshold during
 refinement; it does not reduce their count. `prune_opa` applies only to
 DefaultStrategy.
 
-Optional `mcmc_prune_steps` deletes low-significance Gaussians and lowers
+Setting `mcmc_prune_every` deletes low-significance Gaussians and lowers
 `cap_max`; see [pruning during MCMC training](local_gsplat_training.md#prune-during-mcmc-training)
 for settings and supported modes. The drone config prunes at 15000 and 25000,
 keeping 0.9 each time. Regenerate client/server protobuf bindings

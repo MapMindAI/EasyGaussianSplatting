@@ -337,7 +337,7 @@ from mapping.backend.regularization import (  # noqa: E402
     stop_regularization_after_refinement,
 )
 from mapping.backend.pruning import (  # noqa: E402
-    attach_pruning, load_training_mask, validate_pruning,
+    attach_pruning, load_training_mask, pruning_steps, validate_pruning,
 )
 from gsplat_server.proto import gsplat_pb2  # noqa: E402
 from mapping.backend.world_frame import (  # noqa: E402
@@ -450,7 +450,7 @@ original_cli = gsplat.distributed.cli
 
 
 def cli_with_configuration(function, configuration, verbose=False):
-    if parameters is not None and parameters.mcmc_prune_steps:
+    if parameters is not None and pruning_steps(parameters):
         attach_pruning(function.__globals__, parameters)
     # simple_trainer's functions and classes are only reachable once
     # runpy has defined them, through the globals of its main.

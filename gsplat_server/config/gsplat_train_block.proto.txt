@@ -2,8 +2,10 @@
 # (doc/block_training.md). Drone settings otherwise. Block training needs
 # STRATEGY_MCMC.
 
-iterations: 50000
-refine_stop_iter: 40000
+iterations: 80000
+refine_stop_iter: 70000
+refine_every: 200
+reset_every: 6000
 
 test_every: 64
 data_factor: 1
@@ -20,7 +22,9 @@ opacities_lr: 0.005
 quats_lr: 0.001
 
 mcmc_prune_keep_fraction: 0.9
-mcmc_prune_steps: [15000, 25000]
+mcmc_prune_stop_iter: 65000
+mcmc_prune_every: 5000
+mcmc_prune_keep_cap_max: true
 
 # Predict depth with VGGT-Omega and supervise training on it, when the
 # upload carried no depths/ of its own. Off by default: it costs another pass

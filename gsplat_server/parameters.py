@@ -32,8 +32,8 @@ def load_parameters(path):
 def apply_overrides(parameters, overrides):
     """Replace fields with `field=value` strings, each value in text format.
 
-    Each named field is cleared first, so a repeated field is replaced rather
-    than appended to.
+    Each named field is cleared first, so a message field is replaced rather
+    than merged into.
     """
     names_and_values = [override.split("=", 1) for override in overrides]
     for name, _ in names_and_values:

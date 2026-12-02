@@ -31,7 +31,9 @@ min_opacity: 0.01
 # Keep the most significant 90% at each step, then let MCMC regrow to cap_max.
 # Lowering cap_max to match instead (20M -> 16.2M) beat training directly at
 # that cap_max in PSNR and SSIM (wiki: Benchmark - MCMC Significance Pruning).
-mcmc_prune_steps: [15000, 25000]
+mcmc_prune_start_iter: 15000
+mcmc_prune_stop_iter: 25000
+mcmc_prune_every: 10000
 mcmc_prune_keep_cap_max: true
 
 # Spherical-harmonic degree for view-dependent colour.
@@ -49,10 +51,6 @@ scales_lr: 0.005
 opacities_lr: 0.005
 quats_lr: 0.001
 
-# Optimize camera poses alongside the model.
-pose_opt: false
-# Learning rate for camera-pose optimization. Only read when pose_opt is set.
-pose_opt_lr: 0.00001
 # Generate masks before training when none are supplied.
 # Mask R-CNN masks people; U²-Net (models/skyseg.onnx) masks sky.
 mask_people: false

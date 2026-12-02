@@ -121,8 +121,13 @@ message JobParameters {
   // max_scale_ratio; 0 is off (see doc/gsplat_server.md).
   float anisotropy_reg_weight = 40;
   float max_scale_ratio = 41;
-  // MCMC only: prune after these optimization steps; empty disables pruning.
-  repeated int32 mcmc_prune_steps = 43;
+  reserved 43;
+  // MCMC only: first iteration at which significance pruning runs.
+  int32 mcmc_prune_start_iter = 48;
+  // Last iteration at which significance pruning may run, inclusive.
+  int32 mcmc_prune_stop_iter = 49;
+  // Number of iterations between pruning passes; 0 disables pruning.
+  int32 mcmc_prune_every = 50;
   // Fraction of the current population retained at each pruning step.
   float mcmc_prune_keep_fraction = 44;
   // Number of evenly sampled training views used for significance scoring.
