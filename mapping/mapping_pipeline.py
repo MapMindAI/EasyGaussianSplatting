@@ -4,9 +4,9 @@
 Four stages into one workspace: a cube-map rig database, SuperPoint/SALAD
 extraction, LightGlue matching, and `pycolmap.global_mapping`. The first three
 pick up where a previous run stopped rather than redoing their work; the
-mapping always reruns. `--stage` runs the first three or the mapping alone, so
-each can run in its own process. The result is a cube-map reconstruction gsplat
-can train on directly.
+mapping always reruns. `--stage` runs the database, the features (extraction
+and matching), or the mapping alone, so each can run in its own process. The
+result is a cube-map reconstruction gsplat can train on directly.
 
 See doc/panorama_mapping.md for the pipeline, the models it needs served, and
 the pair-selection knobs.
@@ -237,34 +237,39 @@ def run_pipeline(workspace_path, triton_url, selection, frame_rate=2.0,
                  match_threshold=0.2, num_threads=8, stage="all"):
     """Reconstructs all MP4 videos under `workspace_path` into `sparse/0/`,
     inferring on Triton at `triton_url`, or in-process when it is empty.
-    `stage` "features" stops after matching; "mapping" maps a matched database
-    and never rewrites it.
+    `stage` "all" runs every stage, else only "database", "features", or
+    "mapping"; only "database" builds the database.
     """
     workspace_path = Path(workspace_path)
+    if stage in ("all", "database"):
+        run_database_stage(workspace_path, frame_rate, face_size, faces)
+    if stage in ("all", "features"):
+        run_feature_stages(workspace_path, triton_url, selection,
+                           keypoint_threshold, match_threshold, num_threads)
+    if stage in ("all", "mapping"):
+        return run_mapping_stage(workspace_path, frame_rate, faces)
+    return None
+
+
+def discover_required_videos(workspace_path):
     video_paths = discover_videos(workspace_path)
     if not video_paths:
         raise RuntimeError(f"No MP4 videos found under {workspace_path}")
-    if stage == "mapping":
-        videos = sampled_videos(video_paths, frame_rate)
-    else:
-        logging.info(f"Stage 1/4: cube-map database from {len(video_paths)} videos")
-        videos = build_database(video_paths, workspace_path, frame_rate, face_size, faces)
+    return video_paths
 
+
+def run_database_stage(workspace_path, frame_rate, face_size, faces):
+    video_paths = discover_required_videos(workspace_path)
+    logging.info(f"Stage 1/4: cube-map database from {len(video_paths)} videos")
+    videos = build_database(video_paths, workspace_path, frame_rate, face_size, faces)
     logging.info("Reading GPS tracks")
     track = read_capture_tracks(workspace_path, videos, faces)
-    if stage != "mapping":
-        run_feature_stages(workspace_path, triton_url, selection, track,
-                           keypoint_threshold, match_threshold, num_threads)
-    if stage == "features":
-        return None
-    return run_mapping_stage(workspace_path, track)
-
-
-def run_feature_stages(workspace_path, triton_url, selection, track,
-                       keypoint_threshold, match_threshold, num_threads):
     if track is not None:
         gps.write_pose_priors(workspace_path / "database.db", track, None)
 
+
+def run_feature_stages(workspace_path, triton_url, selection,
+                       keypoint_threshold, match_threshold, num_threads):
     # Skipped in the caller rather than in extract_features, so a finished
     # workspace never opens a connection to the inference server.
     logging.info("Stage 2/4: feature extraction")
@@ -287,7 +292,12 @@ def run_feature_stages(workspace_path, triton_url, selection, track,
     )
 
 
-def run_mapping_stage(workspace_path, track):
+def run_mapping_stage(workspace_path, frame_rate, faces):
+    # The GPS the database stage wrote to the faces, read without touching the
+    # database.
+    videos = sampled_videos(discover_required_videos(workspace_path), frame_rate)
+    logging.info("Reading GPS tracks")
+    track = read_capture_tracks(workspace_path, videos, faces)
     # Always resolved, unlike the stages above: it is the cheap one, and it is
     # where levelling and GPS alignment happen, so a rerun has to redo it for a
     # changed track or a changed alignment to reach the saved model.
@@ -329,8 +339,10 @@ def main():
                              f"(default: {PairSelection.num_retrieval_excluded})")
     parser.add_argument("--num-threads", type=int, default=8,
                         help="worker threads calling the models (default: 8)")
-    parser.add_argument("--stage", choices=("all", "features", "mapping"), default="all",
-                        help="features: database, extraction, and matching; "
+    parser.add_argument("--stage", default="all",
+                        choices=("all", "database", "features", "mapping"),
+                        help="database: cube-map images, database, and GPS; "
+                             "features: extraction and matching; "
                              "mapping: global mapping of a matched database "
                              "(default: all)")
     args = parser.parse_args()

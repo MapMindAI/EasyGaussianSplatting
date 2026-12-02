@@ -25,7 +25,7 @@ for input_video in "${input_videos[@]}"; do
     "${input_video}" "${input_video%.*}.mp4" "${OUTPUT_SIZE}"
 done
 
-# Global mapping in a fresh process.
-for stage in features mapping; do
+# Each stage in a fresh process.
+for stage in database features mapping; do
   python3 -m mapping.mapping_pipeline --workspace_path "${WORKSPACE_PATH}" --stage "${stage}" "$@"
 done
