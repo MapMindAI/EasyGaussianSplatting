@@ -23,7 +23,7 @@ def pruning_steps(parameters):
 def validate_pruning(parameters):
     if parameters.mcmc_prune_every < 0:
         raise ValueError("mcmc_prune_every must be nonnegative")
-    if not pruning_steps(parameters):
+    if not parameters.mcmc_prune_every:
         return
     if parameters.strategy != gsplat_pb2.STRATEGY_MCMC:
         raise ValueError("significance pruning requires STRATEGY_MCMC")
