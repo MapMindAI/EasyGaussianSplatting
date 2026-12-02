@@ -25,4 +25,7 @@ for input_video in "${input_videos[@]}"; do
     "${input_video}" "${input_video%.*}.mp4" "${OUTPUT_SIZE}"
 done
 
-python3 -m mapping.mapping_pipeline --workspace_path "${WORKSPACE_PATH}" "$@"
+# Each stage in a fresh process.
+for stage in database extraction matching mapping; do
+  python3 -m mapping.mapping_pipeline --workspace_path "${WORKSPACE_PATH}" --stage "${stage}" "$@"
+done

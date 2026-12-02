@@ -13,7 +13,9 @@
 # cfg.proto.txt; no trajectory video is rendered. Arguments from the first
 # --flag on, field=value aside, go to train_gsplat_with_masks.py. A final PLY
 # of 2 GiB or more, or over 15M Gaussians, is also bisected into ply/split/
-# until every part is under both.
+# until every part is under both. With GSPLAT_LOCAL_DIR set, training reads a
+# copy of the workspace's inputs there, not the workspace, which may sit on a
+# slow network mount; results still go to result_dir.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -63,9 +65,25 @@ if [[ " ${TRAINER_FLAGS[*]} " != *" --ckpt "* ]]; then
   bash scripts/gsplat/gsplat_depth.sh "${WORKSPACE_PATH}" "${PARAMETERS_PATH}"
 fi
 
+DATA_PATH="${WORKSPACE_PATH}"
+if [[ -n "${GSPLAT_LOCAL_DIR:-}" ]]; then
+  DATA_PATH="${GSPLAT_LOCAL_DIR}/$(basename "$(realpath "${WORKSPACE_PATH}")")"
+  INPUTS=()
+  shopt -s nullglob
+  for input in "${WORKSPACE_PATH}"/{images,masks,depths,sparse,depth_points.ply} \
+      "${WORKSPACE_PATH}"/images_[0-9]*; do
+    if [[ -e "${input}" ]]; then INPUTS+=("${input}"); fi
+  done
+  shopt -u nullglob
+  echo "Copying ${INPUTS[*]##*/} to ${DATA_PATH}"
+  mkdir -p "${DATA_PATH}"
+  # -u skips files an earlier run already copied.
+  cp -a -u "${INPUTS[@]}" "${DATA_PATH}/"
+fi
+
 python3 mapping/train_gsplat_with_masks.py default \
   --job_parameters "${PARAMETERS_PATH}" \
-  --data_dir "${WORKSPACE_PATH}" \
+  --data_dir "${DATA_PATH}" \
   --save_ply \
   --antialiased \
   --disable_viewer \

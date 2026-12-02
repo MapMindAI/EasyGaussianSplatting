@@ -23,6 +23,8 @@ from .clients import LocalFeatures
 
 # Pairs written per database commit.
 _PAIRS_PER_COMMIT = 500
+# Rows of the retrieval similarity matrix scored at once.
+_RETRIEVAL_ROWS_PER_BLOCK = 1024
 
 
 @dataclass
@@ -54,6 +56,8 @@ def _sequential_pairs(sequences, num_sequential):
 
 
 def _retrieval_pairs(sequences, global_features, selection):
+    from tqdm import tqdm
+
     pairs = set()
     if selection.num_retrieval <= 0 or not global_features:
         return pairs
@@ -63,7 +67,6 @@ def _retrieval_pairs(sequences, global_features, selection):
     descriptors /= np.clip(
         np.linalg.norm(descriptors, axis=1, keepdims=True), 1e-12, None
     )
-    similarity = descriptors @ descriptors.T
 
     camera_of, index_of = {}, {}
     for camera_id, sequence in sequences.items():
@@ -73,16 +76,24 @@ def _retrieval_pairs(sequences, global_features, selection):
     cameras = np.array([camera_of[image_id] for image_id in image_ids])
     indices = np.array([index_of[image_id] for image_id in image_ids])
 
-    for row, image_id in enumerate(image_ids):
-        excluded = (cameras == cameras[row]) & (
-            np.abs(indices - indices[row]) <= selection.num_retrieval_excluded
-        )
-        scores = np.where(excluded, -np.inf, similarity[row])
-        nearest = np.argpartition(-scores, min(selection.num_retrieval, len(scores) - 1))
-        for other_row in nearest[: selection.num_retrieval]:
-            if np.isfinite(scores[other_row]):
-                other_id = image_ids[other_row]
-                pairs.add((min(image_id, other_id), max(image_id, other_id)))
+    # Similarities a block of rows at a time: the whole N x N matrix is
+    # 4 N^2 bytes, 10 GB at 50k images.
+    num_images = len(image_ids)
+    kth = min(selection.num_retrieval, num_images - 1)
+    for start in tqdm(range(0, num_images, _RETRIEVAL_ROWS_PER_BLOCK),
+                      desc="Selecting retrieval pairs", unit="block"):
+        stop = min(start + _RETRIEVAL_ROWS_PER_BLOCK, num_images)
+        scores = descriptors[start:stop] @ descriptors.T
+        scores[(cameras[start:stop, None] == cameras) & (
+            np.abs(indices[start:stop, None] - indices) <= selection.num_retrieval_excluded
+        )] = -np.inf
+        nearest = np.argpartition(-scores, kth, axis=1)[:, :selection.num_retrieval]
+        rows = np.repeat(np.arange(start, stop), nearest.shape[1])
+        others = nearest.ravel()
+        kept = np.isfinite(scores[rows - start, others])
+        for row, other in zip(rows[kept].tolist(), others[kept].tolist()):
+            image_id, other_id = image_ids[row], image_ids[other]
+            pairs.add((min(image_id, other_id), max(image_id, other_id)))
     return pairs
 
 
