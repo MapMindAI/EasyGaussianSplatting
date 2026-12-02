@@ -7,34 +7,39 @@ from PIL import Image
 from gsplat_server.parameters import load_default_parameters, load_parameters
 from gsplat_server.proto import gsplat_pb2
 from mapping.backend.pruning import (
-    load_training_mask, removal_mask, validate_pruning, validate_pruning_configuration,
+    load_training_mask, pruning_steps, removal_mask, validate_pruning,
+    validate_pruning_configuration,
 )
 
 
 def test_pruning_is_disabled_by_default():
     parameters = load_default_parameters()
-    assert not parameters.mcmc_prune_steps
+    assert not pruning_steps(parameters)
     validate_pruning(parameters)
 
 
 def test_pruning_settings_survive_parameter_loading(tmp_path):
     path = tmp_path / "pruning.proto.txt"
-    path.write_text("mcmc_prune_steps: 1000\nmcmc_prune_steps: 2000\nmcmc_prune_keep_fraction: 0.6\n"
-                    "mcmc_prune_keep_cap_max: true\n")
+    path.write_text("mcmc_prune_start_iter: 1000\nmcmc_prune_stop_iter: 2500\nmcmc_prune_every: 500\n"
+                    "mcmc_prune_keep_fraction: 0.6\nmcmc_prune_keep_cap_max: true\n")
     parameters = load_parameters(path)
     validate_pruning(parameters)
-    assert list(parameters.mcmc_prune_steps) == [1000, 2000]
+    assert list(pruning_steps(parameters)) == [1000, 1500, 2000, 2500]
     assert parameters.mcmc_prune_keep_fraction == pytest.approx(0.6)
     assert parameters.mcmc_prune_scoring_views == 32
     assert parameters.mcmc_prune_resolution == 256
     assert parameters.mcmc_prune_keep_cap_max
 
 
-@pytest.mark.parametrize("steps", [[0], [-1], [30000], [2000, 1000], [1000, 1000]])
-def test_invalid_pruning_schedule_is_rejected(steps):
+@pytest.mark.parametrize("start,stop,every", [
+    (0, 1000, 500), (2000, 1000, 500), (1000, 30000, 500), (1000, 2000, -1),
+])
+def test_invalid_pruning_schedule_is_rejected(start, stop, every):
     parameters = load_default_parameters()
-    parameters.mcmc_prune_steps.extend(steps)
-    with pytest.raises(ValueError, match="increasing, unique"):
+    parameters.mcmc_prune_start_iter = start
+    parameters.mcmc_prune_stop_iter = stop
+    parameters.mcmc_prune_every = every
+    with pytest.raises(ValueError, match="mcmc_prune"):
         validate_pruning(parameters)
 
 
@@ -46,7 +51,7 @@ def test_invalid_pruning_schedule_is_rejected(steps):
 ])
 def test_invalid_pruning_parameters_are_rejected(field, value):
     parameters = load_default_parameters()
-    parameters.mcmc_prune_steps.append(1000)
+    parameters.mcmc_prune_every = 10000
     setattr(parameters, field, value)
     with pytest.raises(ValueError):
         validate_pruning(parameters)

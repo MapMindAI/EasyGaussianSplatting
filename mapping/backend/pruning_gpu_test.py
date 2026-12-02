@@ -49,7 +49,8 @@ def test_pruning_preserves_adam_and_scene_state_while_mcmc_continues(tmp_path, m
     from gsplat.strategy import MCMCStrategy
 
     parameters = load_default_parameters()
-    parameters.mcmc_prune_steps.extend([2, 4])
+    parameters.mcmc_prune_start_iter, parameters.mcmc_prune_stop_iter = 2, 4
+    parameters.mcmc_prune_every = 2
     parameters.mcmc_prune_keep_fraction = 0.5
 
     base = make_runner_class(tmp_path, MCMCStrategy(cap_max=6, noise_lr=0, refine_start_iter=0,
@@ -99,7 +100,8 @@ def test_pruning_preserves_adam_and_scene_state_while_mcmc_continues(tmp_path, m
 
 def test_pruning_can_keep_cap_max(tmp_path, monkeypatch):
     parameters = load_default_parameters()
-    parameters.mcmc_prune_steps.append(1)
+    parameters.mcmc_prune_start_iter = parameters.mcmc_prune_stop_iter = 1
+    parameters.mcmc_prune_every = 1
     parameters.mcmc_prune_keep_fraction = 0.5
     parameters.mcmc_prune_keep_cap_max = True
 

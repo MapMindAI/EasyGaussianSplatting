@@ -140,19 +140,16 @@ def test_complete_text_keeps_zeros_over_nonzero_defaults(tmp_path):
     assert load_parameters(path) == parameters
 
 
-def test_overrides_replace_scalars_enums_and_repeated_fields():
+def test_overrides_replace_scalars_and_enums():
     parameters = load_default_parameters()
-    parameters.mcmc_prune_steps[:] = [5000]
     apply_overrides(parameters, [
         "iterations=1000",
         "sh_degree=0",
         "strategy=STRATEGY_DEFAULT",
-        "mcmc_prune_steps=[10000, 20000]",
     ])
     assert parameters.iterations == 1000
     assert parameters.sh_degree == 0
     assert parameters.strategy == gsplat_pb2.STRATEGY_DEFAULT
-    assert list(parameters.mcmc_prune_steps) == [10000, 20000]
 
 
 def test_override_of_an_unknown_field_is_rejected():

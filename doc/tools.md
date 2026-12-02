@@ -324,9 +324,9 @@ mapping/benchmark/grid_sweep.sh data/panorama [parameters.proto.txt] [--evaluate
   opacities_lr=0.1,0.05,0.01 min_opacity=0.01,0.1 opacity_reg_weight=0.001,0.01
 ```
 
-A repeated field's value joins its entries with `+`, so
-`mcmc_prune_steps=10000+20000,15000` is two runs, one pruning twice. Each
-value replaces the base file's, repeated fields included. A depth weight
+Each value replaces the base file's. Pruning at 15000 and 25000 against at
+15000 alone is `mcmc_prune_start_iter=15000 mcmc_prune_stop_iter=25000
+mcmc_prune_every=10000,20000`. A depth weight
 decreasing to `depth_lambda_final` at `refine_stop_iter` is
 `depth_lambda_begin=0.1 depth_lambda_final=0.01`, and `run_depth=false` trains
 without depth.

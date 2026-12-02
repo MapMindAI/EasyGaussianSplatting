@@ -20,7 +20,9 @@ opacities_lr: 0.005
 quats_lr: 0.001
 
 mcmc_prune_keep_fraction: 0.9
-mcmc_prune_steps: [15000, 25000]
+mcmc_prune_start_iter: 15000
+mcmc_prune_stop_iter: 25000
+mcmc_prune_every: 10000
 
 # Predict depth with VGGT-Omega and supervise training on it, when the
 # upload carried no depths/ of its own. Off by default: it costs another pass

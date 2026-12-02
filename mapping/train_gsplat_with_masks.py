@@ -450,7 +450,7 @@ original_cli = gsplat.distributed.cli
 
 
 def cli_with_configuration(function, configuration, verbose=False):
-    if parameters is not None and parameters.mcmc_prune_steps:
+    if parameters is not None and parameters.mcmc_prune_every:
         attach_pruning(function.__globals__, parameters)
     # simple_trainer's functions and classes are only reachable once
     # runpy has defined them, through the globals of its main.

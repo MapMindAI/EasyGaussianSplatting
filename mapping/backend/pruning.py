@@ -13,14 +13,23 @@ from gsplat_server.proto import gsplat_pb2
 MAXIMUM_REGION_HITS = 1_000_000
 
 
+def pruning_steps(parameters):
+    """Completed iterations after which to prune; empty when mcmc_prune_every is 0."""
+    if parameters.mcmc_prune_every <= 0:
+        return range(0)
+    return range(parameters.mcmc_prune_start_iter, parameters.mcmc_prune_stop_iter + 1,
+                 parameters.mcmc_prune_every)
+
+
 def validate_pruning(parameters):
-    steps = list(parameters.mcmc_prune_steps)
-    if not steps:
+    if parameters.mcmc_prune_every < 0:
+        raise ValueError("mcmc_prune_every must be nonnegative")
+    if not parameters.mcmc_prune_every:
         return
     if parameters.strategy != gsplat_pb2.STRATEGY_MCMC:
-        raise ValueError("mcmc_prune_steps requires STRATEGY_MCMC")
-    if steps != sorted(set(steps)) or not all(0 < step < parameters.iterations for step in steps):
-        raise ValueError("mcmc_prune_steps must be increasing, unique, and before the final iteration")
+        raise ValueError("significance pruning requires STRATEGY_MCMC")
+    if not 0 < parameters.mcmc_prune_start_iter <= parameters.mcmc_prune_stop_iter < parameters.iterations:
+        raise ValueError("pruning needs 0 < mcmc_prune_start_iter <= mcmc_prune_stop_iter < iterations")
     if not 0 < parameters.mcmc_prune_keep_fraction < 1:
         raise ValueError("mcmc_prune_keep_fraction must be between 0 and 1")
     if parameters.mcmc_prune_scoring_views < 1 or parameters.mcmc_prune_resolution < 1:
@@ -167,12 +176,12 @@ def attach_pruning(trainer, parameters):
         validate_pruning_configuration(configuration, self.world_size)
         scoring_views = min(parameters.mcmc_prune_scoring_views, len(self.trainset))
         original_step = configuration.strategy.step_post_backward
-        pruning_steps = frozenset(parameters.mcmc_prune_steps)
+        steps = frozenset(pruning_steps(parameters))
 
         def step_post_backward(params, optimizers, state, step, info, lr, scene=None):
             original_step(params=params, optimizers=optimizers, state=state, step=step,
                           info=info, lr=lr, scene=scene)
-            if step + 1 not in pruning_steps:
+            if step + 1 not in steps:
                 return
             print(f"Significance pruning at iteration {step + 1}: scoring {len(params['means'])} Gaussians "
                   f"on {scoring_views} views", flush=True)

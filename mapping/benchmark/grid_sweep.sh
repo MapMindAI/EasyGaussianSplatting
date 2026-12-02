@@ -5,7 +5,6 @@
 # (see doc/tools.md). Runs where gsplat_train.sh does.
 #
 # Example: grid_sweep.sh <workspace> opacities_lr=0.1,0.05,0.01 min_opacity=0.01,0.1
-# A value of a repeated field lists its entries joined by +: mcmc_prune_steps=10000+20000,15000
 # Arguments from the first other --flag on, axes aside, go to every run's trainer.
 set -euo pipefail
 
@@ -61,10 +60,8 @@ train_combinations() {
   local field="${AXES[index]%%=*}" values value
   IFS=',' read -ra values <<<"${AXES[index]#*=}"
   for value in "${values[@]}"; do
-    local setting="${value}"
-    [[ "${value}" == *+* ]] && setting="[${value//+/, }]"
     train_combinations "$((index + 1))" "${name:+${name}__}${field}_${value}" "$@" \
-      "${field}=${setting}"
+      "${field}=${value}"
   done
 }
 

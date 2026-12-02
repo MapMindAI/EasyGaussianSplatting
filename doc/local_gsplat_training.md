@@ -104,7 +104,7 @@ single fields of its parameters file, with values in text format:
 
 ```bash
 scripts/gsplat_train.sh <workspace> gsplat_server/config/gsplat_train_drone.proto.txt \
-  iterations=7000 strategy=STRATEGY_DEFAULT mcmc_prune_steps=[]
+  iterations=7000 strategy=STRATEGY_DEFAULT mcmc_prune_every=0
 ```
 
 Arguments from the first `--flag` on, `field=value` aside, go to the trainer:
@@ -130,17 +130,19 @@ Enable optional significance pruning in a custom JobParameters file:
 iterations: 12000
 strategy: STRATEGY_MCMC
 cap_max: 500000
-mcmc_prune_steps: 6000
-mcmc_prune_steps: 9000
+mcmc_prune_start_iter: 6000
+mcmc_prune_stop_iter: 9000
+mcmc_prune_every: 3000
 mcmc_prune_keep_fraction: 0.8
 mcmc_prune_scoring_views: 32
 mcmc_prune_resolution: 256
 mcmc_prune_keep_cap_max: false
 ```
 
-Steps count completed optimizer updates from 1; they must increase and precede
-the final iteration. The default step list is empty, disabling pruning. Each
-event retains a fraction of the current population and, unless
+Pruning runs after `mcmc_prune_start_iter` completed optimizer updates, then
+every `mcmc_prune_every` until `mcmc_prune_stop_iter`, which must precede the
+final iteration; this example prunes at 6000 and 9000. The default
+`mcmc_prune_every` of 0 disables pruning. Each event retains a fraction of the current population and, unless
 `mcmc_prune_keep_cap_max` is set, lowers `cap_max` to prevent regrowth; MCMC
 relocation and noise continue under their existing settings.
 
