@@ -38,22 +38,44 @@ def listed_files(dataset, folder):
     return cache[folder]
 
 
+def cache_with_images(dataset_class, attribute, load):
+    """Under --cache_images, also keep `load(dataset, item)` of every item in
+    host memory, filled before the loader's workers fork so they share it."""
+    original_preload = dataset_class.preload_images
+
+    def preload_images(self, *args, **kwargs):
+        original_preload(self, *args, **kwargs)
+        setattr(self, attribute, list(map_with_progress(
+            functools.partial(load, self), range(len(self)),
+            f"Caching {attribute.replace('_', ' ')}", num_threads=16)))
+
+    setattr(dataset_class, attribute, None)
+    dataset_class.preload_images = preload_images
+
+
 def attach_masks(dataset_class):
     original_getitem = dataset_class.__getitem__
 
-    def __getitem__(self, item):
-        data = original_getitem(self, item)
+    def training_mask(self, item, height, width):
         image_name = self.parser.image_names[self.indices[item]]
         if f"{image_name}.png" not in listed_files(self, "masks"):
-            return data
+            return None
+        return load_training_mask(self.parser.data_dir, image_name, (width, height))
+
+    def __getitem__(self, item):
+        data = original_getitem(self, item)
         height, width = data["image"].shape[:2]
-        mask = load_training_mask(self.parser.data_dir, image_name, (width, height))
+        mask = (self.training_masks[item] if self.training_masks is not None
+                else training_mask(self, item, height, width))
         if mask is not None:
             assert self.patch_size is None, "masks are not cropped along with patches"
             data["mask"] = torch.from_numpy(mask)
         return data
 
     dataset_class.__getitem__ = __getitem__
+    cache_with_images(
+        dataset_class, "training_masks",
+        lambda self, item: training_mask(self, item, *self.images[item].shape[:2]))
 
 
 def resize_image(source_path, resized_path, factor):
@@ -146,20 +168,26 @@ def attach_depths(dataset_class, depth_filter):
     """
     original_getitem = dataset_class.__getitem__
 
+    def filtered_depth(self, item, data):
+        image_name = self.parser.image_names[self.indices[item]]
+        file_name = f"{image_name}{DEPTH_SUFFIX}"
+        if file_name not in listed_files(self, "depths"):
+            return None
+        depth_map = load_depth_map(pathlib.Path(self.parser.data_dir, "depths", file_name))
+        if depth_map is None:
+            return None
+        mask = data["mask"].numpy() if "mask" in data else None
+        # The files store float16, so this keeps every value exactly.
+        return supervised_depth(depth_map, mask, depth_filter).astype(np.float16)
+
     def __getitem__(self, item):
         self.load_depths = False
         data = original_getitem(self, item)
-        image_name = self.parser.image_names[self.indices[item]]
         assert self.patch_size is None, "depths are not cropped along with patches"
         height, width = data["image"].shape[:2]
-        rows = np.zeros((0, 3), dtype=np.float32)
-        file_name = f"{image_name}{DEPTH_SUFFIX}"
-        if file_name in listed_files(self, "depths"):
-            depth_map = load_depth_map(pathlib.Path(self.parser.data_dir, "depths", file_name))
-            if depth_map is not None:
-                mask = data["mask"].numpy() if "mask" in data else None
-                depth = supervised_depth(depth_map, mask, depth_filter)
-                rows = depth_rows(depth, width, height)
+        depth = (self.filtered_depths[item] if self.filtered_depths is not None
+                 else filtered_depth(self, item, data))
+        rows = np.zeros((0, 3), dtype=np.float32) if depth is None else depth_rows(depth, width, height)
         points, depths = depth_supervision_in_normalized_frame(
             self.parser.transform, rows, width, height
         )
@@ -167,7 +195,12 @@ def attach_depths(dataset_class, depth_filter):
         data["depths"] = torch.from_numpy(depths).float()
         return data
 
+    def load_filtered_depth(self, item):
+        self.load_depths = False
+        return filtered_depth(self, item, original_getitem(self, item))
+
     dataset_class.__getitem__ = __getitem__
+    cache_with_images(dataset_class, "filtered_depths", load_filtered_depth)
 
 
 # Rendered depth below this fraction of the scene scale means the ray hit
@@ -289,6 +322,7 @@ from mapping.depth.depth_maps import (  # noqa: E402
 from mapping.depth.point_cloud import POINT_CLOUD_NAME, read_point_cloud  # noqa: E402
 from mapping.backend.depth_loss_schedule import schedule_depth_loss  # noqa: E402
 from mapping.file_listing import files_under  # noqa: E402
+from mapping.triton.progress import map_with_progress  # noqa: E402
 from mapping.backend.per_image_metrics import record_per_image_metrics  # noqa: E402
 from mapping.backend.regularization import (  # noqa: E402
     regularize_anisotropy,
@@ -439,6 +473,7 @@ if parameters is None or masking_enabled(parameters):
 # A --ckpt run only evaluates: the checkpoint replaces the seed, and there is no loss.
 training = parameters is not None and "--ckpt" not in sys.argv
 if training and depth_loss_enabled(parameters):
+    # After attach_masks, so caching the depths reads the cached masks.
     attach_depths(Dataset, DepthFilter(min_confidence=parameters.depth_min_confidence))
     guard_depth_loss(gsplat.losses)
     if parameters.depth_lambda_final > 0:
