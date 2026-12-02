@@ -110,7 +110,7 @@ Inside the container, `scripts/run_panorama_mapping.sh <workspace> [output_size]
 an MP4 beside it (`output_size` defaults to `8000x4000`; existing MP4s at that
 size are kept), then runs the mapping on the workspace, on Triton when
 `TRITON_URL` is set and in-process otherwise. It runs `--stage database`,
-`--stage features`, then `--stage mapping`, each in a fresh process:
+`extraction`, `matching`, then `mapping`, each in a fresh process:
 
 ```
 scripts/run_panorama_mapping.sh data/pano_mapping 4000x2000 --frame-rate 1
