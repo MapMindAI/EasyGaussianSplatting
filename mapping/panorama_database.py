@@ -9,6 +9,7 @@ panorama instead of one per face, and holds the faces' relative orientations
 at their exact values.
 """
 import json
+import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -109,14 +110,17 @@ def face_camera(camera_id, face_size):
     return camera
 
 
-def write_focal_length_exif(images_dir, faces):
-    subprocess.run(
-        ["exiftool", "-overwrite_original", "-n", "-ext", "jpg",
-         f"-FocalLength={FOCAL_LENGTH_IN_35MM_FORMAT}",
-         f"-FocalLengthIn35mmFormat={FOCAL_LENGTH_IN_35MM_FORMAT}",
-         *(str(images_dir / face) for face in faces)],
-        capture_output=True, text=True, check=True,
-    )
+def focal_length_exif_segment():
+    """A JPEG APP1 segment carrying FOCAL_LENGTH_IN_35MM_FORMAT."""
+    from PIL import ExifTags, Image
+
+    exif = Image.Exif()
+    exif[ExifTags.IFD.Exif] = {
+        ExifTags.Base.FocalLength: float(FOCAL_LENGTH_IN_35MM_FORMAT),
+        ExifTags.Base.FocalLengthIn35mmFilm: FOCAL_LENGTH_IN_35MM_FORMAT,
+    }
+    payload = exif.tobytes()
+    return b"\xff\xe1" + (len(payload) + 2).to_bytes(2, "big") + payload
 
 
 def default_face_size(video_path):
@@ -224,11 +228,21 @@ def iter_panorama_frames(video_path, frame_rate):
         sys.exit(f"FFmpeg failed to decode {video_path}; see its error above")
 
 
-def write_face(path, panorama, remap):
-    cv2.imwrite(
-        str(path),
-        cv2.remap(panorama, *remap, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP),
-    )
+def write_face(path, panorama, remap, exif_segment):
+    """Writes the face as a JPEG with `exif_segment`, then evicts it from the
+    page cache: on a network mount, written pages queue faster than they flush
+    and count toward the container's memory limit until they do."""
+    face = cv2.remap(panorama, *remap, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
+    encoded, jpeg = cv2.imencode(".jpg", face)
+    if not encoded:
+        raise RuntimeError(f"Could not encode {path}")
+    jpeg = jpeg.tobytes()
+    with open(path, "wb") as file:
+        # The EXIF segment follows the start-of-image marker.
+        file.write(jpeg[:2] + exif_segment + jpeg[2:])
+        file.flush()
+        os.fsync(file.fileno())
+        os.posix_fadvise(file.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
 
 
 @dataclass(frozen=True)
@@ -316,6 +330,7 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces):
 
     image_id = 0
     writes = []
+    exif_segment = focal_length_exif_segment()
     with (
         # cv2 releases the GIL, so the faces remap and encode in parallel.
         ThreadPoolExecutor(len(faces)) as pool,
@@ -354,7 +369,7 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces):
                 writes = [
                     pool.submit(
                         write_face, images_dir / image_name(face, frame_index),
-                        panorama, remaps[face],
+                        panorama, remaps[face], exif_segment,
                     )
                     for face in faces
                 ]
@@ -373,7 +388,6 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces):
 
     if image_id == 0:
         sys.exit(f"Extracted no frames from {', '.join(map(str, video_paths))}")
-    write_focal_length_exif(images_dir, faces)
     logging.info(
         f"Registered {image_id // len(faces)} panorama frames x {len(faces)} faces "
         f"in {database_path}"
