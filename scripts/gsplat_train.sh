@@ -10,22 +10,30 @@
 # generate masks before training, then run_depth generates VGGT-Omega depths for
 # images without one and their merged point cloud. Results default to
 # <workspace>/gsplat_output_<YYYYmmdd_HHMMSS>, with the resolved parameters in
-# cfg.proto.txt; no trajectory video is rendered. Further flags go to
-# train_gsplat_with_masks.py. A final PLY of 2 GiB or more, or over 15M
-# Gaussians, is also bisected into ply/split/ until every part is under both.
+# cfg.proto.txt; no trajectory video is rendered. Arguments from the first
+# --flag on, field=value aside, go to train_gsplat_with_masks.py. A final PLY
+# of 2 GiB or more, or over 15M Gaussians, is also bisected into ply/split/
+# until every part is under both.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 OVERRIDES=()
-ARGUMENTS=()
+POSITIONALS=()
+TRAINER_FLAGS=()
 for argument in "$@"; do
   if [[ "${argument}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
     OVERRIDES+=("${argument}")
+  elif [[ ${#TRAINER_FLAGS[@]} -gt 0 || "${argument}" == --* ]]; then
+    TRAINER_FLAGS+=("${argument}")
   else
-    ARGUMENTS+=("${argument}")
+    POSITIONALS+=("${argument}")
   fi
 done
-set -- "${ARGUMENTS[@]}"
+if [[ ${#POSITIONALS[@]} -gt 3 ]]; then
+  echo "Unexpected argument: ${POSITIONALS[3]}" >&2
+  exit 1
+fi
+set -- "${POSITIONALS[@]}"
 WORKSPACE_PATH=${1:?usage: $0 <workspace> [parameters.proto.txt] [result_dir] [field=value...] [trainer flags...]}
 PARAMETERS_PATH=${2:-gsplat_server/config/gsplat_train_drone.proto.txt}
 RESULT_DIR=${3:-${WORKSPACE_PATH}/gsplat_output_$(date +%Y%m%d_%H%M%S)}
@@ -34,6 +42,9 @@ echo "Parameters: ${PARAMETERS_PATH}"
 for override in "${OVERRIDES[@]}"; do
   echo "Override: ${override}"
 done
+if [[ ${#TRAINER_FLAGS[@]} -gt 0 ]]; then
+  echo "Trainer flags: ${TRAINER_FLAGS[*]}"
+fi
 
 source scripts/gsplat_env.sh
 export PYTHONPATH="$PWD"
@@ -48,7 +59,7 @@ PARAMETERS_PATH="${RESULT_DIR}/cfg.proto.txt"
 
 bash scripts/gsplat/gsplat_segment.sh "${WORKSPACE_PATH}" "${PARAMETERS_PATH}"
 # A --ckpt evaluation reads neither the depth seed nor the depth files.
-if [[ " ${*:4} " != *" --ckpt "* ]]; then
+if [[ " ${TRAINER_FLAGS[*]} " != *" --ckpt "* ]]; then
   bash scripts/gsplat/gsplat_depth.sh "${WORKSPACE_PATH}" "${PARAMETERS_PATH}"
 fi
 
@@ -60,7 +71,7 @@ python3 mapping/train_gsplat_with_masks.py default \
   --disable_viewer \
   --disable_video \
   --result_dir "${RESULT_DIR}" \
-  "${@:4}" \
+  "${TRAINER_FLAGS[@]}" \
   2>&1 | tee "${RESULT_DIR}.log"
 
 FINAL_PLY=$(ls -v "${RESULT_DIR}"/ply/point_cloud_*.ply 2>/dev/null | tail -n 1)

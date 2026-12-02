@@ -6,18 +6,23 @@
 #
 # Example: grid_sweep.sh <workspace> opacities_lr=0.1,0.05,0.01 min_opacity=0.01,0.1
 # A value of a repeated field lists its entries joined by +: mcmc_prune_steps=10000+20000,15000
+# Arguments from the first other --flag on, axes aside, go to every run's trainer.
 set -euo pipefail
 
-USAGE="Usage: $0 <workspace> [parameters.proto.txt] [--evaluate-every N] field=value[,value...] ..."
+USAGE="Usage: $0 <workspace> [parameters.proto.txt] [--evaluate-every N] field=value[,value...] ... [trainer flags...]"
 WORKSPACE_ARGUMENT=${1:?${USAGE}}
 source "$(dirname "${BASH_SOURCE[0]}")/sweep_common.sh"
 shift
 EVALUATE_EVERY=8
 ARGUMENTS=()
+SWEEP_TRAINER_FLAGS=()
 while [ $# -gt 0 ]; do
   if [ "$1" = --evaluate-every ]; then
     EVALUATE_EVERY=${2:?${USAGE}}
     shift 2
+  elif [[ "$1" == --* || (${#SWEEP_TRAINER_FLAGS[@]} -gt 0 && "$1" != *=*) ]]; then
+    SWEEP_TRAINER_FLAGS+=("$1")
+    shift
   else
     ARGUMENTS+=("$1")
     shift
