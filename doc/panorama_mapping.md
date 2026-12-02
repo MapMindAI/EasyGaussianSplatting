@@ -109,7 +109,8 @@ Inside the container, `scripts/run_panorama_mapping.sh <workspace> [output_size]
 [mapping_pipeline flags...]` first stitches every INSV under the workspace to
 an MP4 beside it (`output_size` defaults to `8000x4000`; existing MP4s at that
 size are kept), then runs the mapping on the workspace, on Triton when
-`TRITON_URL` is set and in-process otherwise:
+`TRITON_URL` is set and in-process otherwise. It runs `--stage features` then
+`--stage mapping`, so global mapping gets a fresh process:
 
 ```
 scripts/run_panorama_mapping.sh data/pano_mapping 4000x2000 --frame-rate 1

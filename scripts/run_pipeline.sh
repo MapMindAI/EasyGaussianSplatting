@@ -56,9 +56,8 @@ MAPPING_ARGUMENTS=(--triton-url "${TRITON_URL}")
 if [ -n "${FRAME_RATE}" ]; then MAPPING_ARGUMENTS+=(--frame-rate "${FRAME_RATE}"); fi
 if [ -n "${FACE_SIZE}" ]; then MAPPING_ARGUMENTS+=(--face-size "${FACE_SIZE}"); fi
 
-python3 -m mapping.mapping_pipeline \
-  --workspace_path "${RECONSTRUCTION_DIR}" \
-  "${MAPPING_ARGUMENTS[@]}"
+# No INSV under the reconstruction, so this only maps.
+bash scripts/run_panorama_mapping.sh "${RECONSTRUCTION_DIR}" "${MAPPING_ARGUMENTS[@]}"
 
 # --- 3. Mask out people and sky, then train --------------------------------
 bash scripts/gsplat/gsplat_segment.sh "${RECONSTRUCTION_DIR}" "${PARAMETERS_FILE}"
