@@ -1,6 +1,8 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import cv2
+import numpy as np
 import pytest
 from PIL import ExifTags, Image
 
@@ -74,3 +76,39 @@ def test_exif_segment_without_a_fix_has_no_gps():
     exif.load(panorama_database.exif_segment()[4:])
 
     assert not exif.get_ifd(ExifTags.IFD.GPSInfo)
+
+
+@pytest.mark.parametrize("face, left_column_u, right_column_u", [
+    ("front", 0.375, 0.625),
+    ("right", 0.625, 0.875),
+    ("back", 0.875, 0.125),
+    ("left", 0.125, 0.375),
+])
+def test_faces_are_not_mirrored(face, left_column_u, right_column_u):
+    width, height, face_size = 4000, 2000, 64
+    map_x, _ = cv2.convertMaps(
+        *panorama_database.build_remap(face, face_size, width, height), cv2.CV_32FC1
+    )
+    row = map_x[face_size // 2] / width
+
+    assert row[0] == pytest.approx(left_column_u, abs=0.01)
+    assert row[-1] == pytest.approx(right_column_u, abs=0.01)
+
+
+@pytest.mark.parametrize("face, top_middle_u, top_middle_v", [
+    # The top of the up face is behind the viewer; of the down face, ahead.
+    ("up", 0.0, 0.25),
+    ("down", 0.5, 0.75),
+])
+def test_up_and_down_faces_are_not_mirrored(face, top_middle_u, top_middle_v):
+    width, height, face_size = 4000, 2000, 64
+    map_x, map_y = cv2.convertMaps(
+        *panorama_database.build_remap(face, face_size, width, height), cv2.CV_32FC1
+    )
+    middle = face_size // 2
+    top_u = (map_x[0, middle] / width) % 1.0
+
+    assert min(abs(top_u - top_middle_u), 1 - abs(top_u - top_middle_u)) < 0.01
+    assert map_y[0, middle] / height == pytest.approx(top_middle_v, abs=0.01)
+    # The left column is the viewer's left.
+    assert map_x[middle, 0] / width == pytest.approx(0.25, abs=0.01)
