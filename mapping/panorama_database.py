@@ -23,15 +23,15 @@ from pycolmap import logging
 
 from .triton.extraction import GLOBAL_FEATURES_FILENAME
 
-# forward, up, right, in equirect camera axes (+X right, +Y up, +Z forward).
-# `right` is chosen so that (right, -up, forward) is right-handed -- i.e. a
-# proper rotation, matching the standard (x=right, y=down, z=forward) pinhole
-# camera frame -- which face_rotation() relies on for a valid camera pose.
+# forward, up, right, in equirect camera axes (+X left, +Y up, +Z forward).
+# That frame is right-handed, like the (x=right, y=down, z=forward) pinhole
+# camera frame, so each face's (right, -up, forward) is a proper rotation and
+# the faces are not mirrored.
 FACE_AXES = {
     "front": ((0, 0, 1), (0, 1, 0), (-1, 0, 0)),
-    "right": ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
+    "right": ((-1, 0, 0), (0, 1, 0), (0, 0, -1)),
     "back": ((0, 0, -1), (0, 1, 0), (1, 0, 0)),
-    "left": ((-1, 0, 0), (0, 1, 0), (0, 0, -1)),
+    "left": ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
     "up": ((0, 1, 0), (0, 0, -1), (-1, 0, 0)),
     "down": ((0, -1, 0), (0, 0, 1), (-1, 0, 0)),
 }
@@ -88,7 +88,8 @@ def build_remap(face, face_size, equirect_width, equirect_height):
     directions = ndc @ to_equirect.T
     directions /= np.linalg.norm(directions, axis=-1, keepdims=True)
 
-    theta = np.arctan2(directions[..., 0], directions[..., 2])
+    # Longitude grows to the viewer's right, along -X.
+    theta = np.arctan2(-directions[..., 0], directions[..., 2])
     phi = np.arcsin(np.clip(directions[..., 1], -1.0, 1.0))
 
     map_x = ((theta / (2 * np.pi) + 0.5) * equirect_width).astype(np.float32)
