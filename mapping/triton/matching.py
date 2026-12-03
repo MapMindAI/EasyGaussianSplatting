@@ -16,6 +16,7 @@ import numpy as np
 import pycolmap
 from pycolmap import logging
 
+from ..panorama_database import parse_image_name
 from .extraction import GLOBAL_FEATURES_FILENAME, read_global_features
 from .progress import map_with_progress
 from .clients import LocalFeatures
@@ -35,34 +36,31 @@ class PairSelection:
 
 
 def _image_sequences(database, video_starts):
-    """Each camera's image ids in capture order, keyed by camera id, and each
-    image's video. One camera is one cube face, frame ids increase with capture
-    order, and `video_starts` holds each video's first frame index."""
+    """Each cube face's image ids of each video in capture order, keyed by
+    (camera id, video index). One camera is one cube face, frame ids increase
+    with capture order, and `video_starts` holds each video's first frame
+    index."""
     images = {image.data_id: image for image in database.read_all_images()}
     sequences = defaultdict(list)
-    video_of = {}
     for frame in sorted(database.read_all_frames(), key=lambda frame: frame.frame_id):
-        # build_database writes frame index i as frame id i + 1.
-        video = int(np.searchsorted(video_starts, frame.frame_id - 1, side="right")) - 1
         for data_id in frame.data_ids:
             image = images[data_id]
-            sequences[image.camera_id].append(image.image_id)
-            video_of[image.image_id] = video
-    return sequences, video_of
+            _, frame_index = parse_image_name(image.name)
+            video = int(np.searchsorted(video_starts, frame_index, side="right")) - 1
+            sequences[image.camera_id, video].append(image.image_id)
+    return sequences
 
 
-def _sequential_pairs(sequences, video_of, num_sequential):
+def _sequential_pairs(sequences, num_sequential):
     pairs = set()
     for sequence in sequences.values():
         for index, image_id in enumerate(sequence):
             for other_id in sequence[index + 1 : index + 1 + num_sequential]:
-                if video_of[other_id] != video_of[image_id]:
-                    break
                 pairs.add((min(image_id, other_id), max(image_id, other_id)))
     return pairs
 
 
-def _retrieval_pairs(sequences, video_of, global_features, selection):
+def _retrieval_pairs(sequences, global_features, selection):
     from tqdm import tqdm
 
     pairs = set()
@@ -75,14 +73,13 @@ def _retrieval_pairs(sequences, video_of, global_features, selection):
         np.linalg.norm(descriptors, axis=1, keepdims=True), 1e-12, None
     )
 
-    camera_of, index_of = {}, {}
-    for camera_id, sequence in sequences.items():
+    sequence_of, index_of = {}, {}
+    for sequence_number, sequence in enumerate(sequences.values()):
         for index, image_id in enumerate(sequence):
-            camera_of[image_id] = camera_id
+            sequence_of[image_id] = sequence_number
             index_of[image_id] = index
-    cameras = np.array([camera_of[image_id] for image_id in image_ids])
+    sequence_numbers = np.array([sequence_of[image_id] for image_id in image_ids])
     indices = np.array([index_of[image_id] for image_id in image_ids])
-    videos = np.array([video_of[image_id] for image_id in image_ids])
 
     # Similarities a block of rows at a time: the whole N x N matrix is
     # 4 N^2 bytes, 10 GB at 50k images.
@@ -92,10 +89,9 @@ def _retrieval_pairs(sequences, video_of, global_features, selection):
                       desc="Selecting retrieval pairs", unit="block"):
         stop = min(start + _RETRIEVAL_ROWS_PER_BLOCK, num_images)
         scores = descriptors[start:stop] @ descriptors.T
-        scores[(cameras[start:stop, None] == cameras)
-               & (videos[start:stop, None] == videos)
-               & (np.abs(indices[start:stop, None] - indices)
-                  <= selection.num_retrieval_excluded)] = -np.inf
+        scores[(sequence_numbers[start:stop, None] == sequence_numbers) & (
+            np.abs(indices[start:stop, None] - indices) <= selection.num_retrieval_excluded
+        )] = -np.inf
         nearest = np.argpartition(-scores, kth, axis=1)[:, :selection.num_retrieval]
         rows = np.repeat(np.arange(start, stop), nearest.shape[1])
         others = nearest.ravel()
@@ -108,9 +104,9 @@ def _retrieval_pairs(sequences, video_of, global_features, selection):
 
 def select_pairs(database, global_features, selection, video_starts):
     """The candidate image pairs to match, as sorted (image_id1, image_id2)."""
-    sequences, video_of = _image_sequences(database, video_starts)
-    sequential = _sequential_pairs(sequences, video_of, selection.num_sequential)
-    retrieval = _retrieval_pairs(sequences, video_of, global_features, selection)
+    sequences = _image_sequences(database, video_starts)
+    sequential = _sequential_pairs(sequences, selection.num_sequential)
+    retrieval = _retrieval_pairs(sequences, global_features, selection)
     pairs = sequential | retrieval
     logging.info(
         f"Selected {len(pairs)} pairs: {len(sequential)} sequential, "
@@ -121,8 +117,8 @@ def select_pairs(database, global_features, selection, video_starts):
 
 def match_features(workspace_path, matcher, selection, video_starts, num_threads=8):
     """Matches the selected pairs of `<workspace_path>/database.db` and writes
-    each pair's matches and verified two-view geometry back into it.
-    `video_starts` holds each input video's first frame index.
+    each pair's matches and verified two-view geometry back into it; pairs stay
+    within the video `video_starts` places each image in.
 
     Pairs the database already holds a two-view geometry for are left alone, so
     an interrupted run resumes rather than restarting. The features of every
