@@ -168,10 +168,12 @@ With MCMC, `min_opacity` relocates Gaussians at or below the threshold during
 refinement; it does not reduce their count. `prune_opa` applies only to
 DefaultStrategy.
 
-Setting `mcmc_prune_every` deletes low-significance Gaussians and lowers
-`cap_max`; see [pruning during MCMC training](local_gsplat_training.md#prune-during-mcmc-training)
-for settings and supported modes. The drone config prunes at 15000 and 25000,
-keeping 0.9 each time. Regenerate client/server protobuf bindings
+Setting `mcmc_prune_every` deletes low-significance Gaussians and, unless
+`mcmc_prune_keep_cap_max` is set, lowers `cap_max`; see [pruning during MCMC training](local_gsplat_training.md#prune-during-mcmc-training)
+for settings and supported modes. No shipped config prunes: with `cap_max` kept,
+pruning tied or lost to no pruning
+([benchmark](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---MCMC-Significance-Pruning#keeping-cap_max)).
+Regenerate client/server protobuf bindings
 after updating the schema.
 
 The Gaussian learning rates match `simple_trainer` by default, except
