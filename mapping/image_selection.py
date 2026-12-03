@@ -50,10 +50,13 @@ def exclude_images(dataset_class, path):
 
     def __init__(self, *args, **kwargs):
         original_init(self, *args, **kwargs)
+        total = len(self.indices)
         self.indices = np.array(
             [index for index in self.indices if self.parser.image_names[index] not in names],
             dtype=int,
         )
+        print(f"{self.split} split: training on {len(self.indices)} of {total} images, "
+              f"{total - len(self.indices)} left out by {path}")
 
     dataset_class.__init__ = __init__
     print(f"Leaving out the {len(names)} images listed in {path}")

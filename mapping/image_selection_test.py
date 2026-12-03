@@ -42,6 +42,7 @@ def test_excluded_images_leave_both_splits(tmp_path):
     class Dataset:
         def __init__(self, parser, split):
             self.parser = parser
+            self.split = split
             indices = np.arange(len(parser.image_names))
             self.indices = indices[(indices % 2 == 0) == (split == "test")]
 
