@@ -170,7 +170,8 @@ each trained with 8M Gaussians.
 
 * `sparse/0`: the poses of the block's `training_images`, each as its own
   frame, and the SfM points any of them observes, without tracks.
-* Relative links to the scene's `images/`, `depths/` and `masks/`.
+* Relative links to the scene's `images/`, `depths/`, `masks/` and
+  `excluded_images.txt`.
 * The scene's held-out images, every `test_every`-th by name as gsplat splits
   them, are left out, so the merged model is evaluated on images no block
   trained on. Each block then holds out its own every `test_every`-th image.

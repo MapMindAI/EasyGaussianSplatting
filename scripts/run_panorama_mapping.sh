@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Container: stitch every Insta360 capture under a workspace, then reconstruct
-# the workspace's MP4s as a cube-map rig; see doc/panorama_mapping.md.
+# the workspace's MP4s as a cube-map rig and list the images training leaves
+# out; see doc/panorama_mapping.md.
 #
 # Usage: scripts/run_panorama_mapping.sh <workspace> [output_size] [mapping_pipeline flags...]
 set -euo pipefail
@@ -29,3 +30,4 @@ done
 for stage in database extraction matching mapping; do
   python3 -m mapping.mapping_pipeline --workspace_path "${WORKSPACE_PATH}" --stage "${stage}" "$@"
 done
+python3 -m mapping.image_selection "${WORKSPACE_PATH}"
