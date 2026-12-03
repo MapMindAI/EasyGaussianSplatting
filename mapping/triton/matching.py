@@ -16,6 +16,7 @@ import numpy as np
 import pycolmap
 from pycolmap import logging
 
+from ..panorama_database import parse_image_name
 from .extraction import GLOBAL_FEATURES_FILENAME, read_global_features
 from .progress import map_with_progress
 from .clients import LocalFeatures
@@ -30,19 +31,23 @@ _RETRIEVAL_ROWS_PER_BLOCK = 1024
 @dataclass
 class PairSelection:
     num_sequential: int = 10
-    num_retrieval: int = 10
+    num_retrieval: int = 5
     num_retrieval_excluded: int = 50
 
 
-def _image_sequences(database):
-    """Each camera's image ids in capture order, keyed by camera id. One camera
-    is one cube face, and frame ids increase with capture order."""
+def _image_sequences(database, video_starts):
+    """Each cube face's image ids of each video in capture order, keyed by
+    (camera id, video index). One camera is one cube face, frame ids increase
+    with capture order, and `video_starts` holds each video's first frame
+    index."""
     images = {image.data_id: image for image in database.read_all_images()}
     sequences = defaultdict(list)
     for frame in sorted(database.read_all_frames(), key=lambda frame: frame.frame_id):
         for data_id in frame.data_ids:
             image = images[data_id]
-            sequences[image.camera_id].append(image.image_id)
+            _, frame_index = parse_image_name(image.name)
+            video = int(np.searchsorted(video_starts, frame_index, side="right")) - 1
+            sequences[image.camera_id, video].append(image.image_id)
     return sequences
 
 
@@ -68,12 +73,12 @@ def _retrieval_pairs(sequences, global_features, selection):
         np.linalg.norm(descriptors, axis=1, keepdims=True), 1e-12, None
     )
 
-    camera_of, index_of = {}, {}
-    for camera_id, sequence in sequences.items():
+    sequence_of, index_of = {}, {}
+    for sequence_number, sequence in enumerate(sequences.values()):
         for index, image_id in enumerate(sequence):
-            camera_of[image_id] = camera_id
+            sequence_of[image_id] = sequence_number
             index_of[image_id] = index
-    cameras = np.array([camera_of[image_id] for image_id in image_ids])
+    sequence_numbers = np.array([sequence_of[image_id] for image_id in image_ids])
     indices = np.array([index_of[image_id] for image_id in image_ids])
 
     # Similarities a block of rows at a time: the whole N x N matrix is
@@ -84,7 +89,7 @@ def _retrieval_pairs(sequences, global_features, selection):
                       desc="Selecting retrieval pairs", unit="block"):
         stop = min(start + _RETRIEVAL_ROWS_PER_BLOCK, num_images)
         scores = descriptors[start:stop] @ descriptors.T
-        scores[(cameras[start:stop, None] == cameras) & (
+        scores[(sequence_numbers[start:stop, None] == sequence_numbers) & (
             np.abs(indices[start:stop, None] - indices) <= selection.num_retrieval_excluded
         )] = -np.inf
         nearest = np.argpartition(-scores, kth, axis=1)[:, :selection.num_retrieval]
@@ -97,9 +102,9 @@ def _retrieval_pairs(sequences, global_features, selection):
     return pairs
 
 
-def select_pairs(database, global_features, selection):
+def select_pairs(database, global_features, selection, video_starts):
     """The candidate image pairs to match, as sorted (image_id1, image_id2)."""
-    sequences = _image_sequences(database)
+    sequences = _image_sequences(database, video_starts)
     sequential = _sequential_pairs(sequences, selection.num_sequential)
     retrieval = _retrieval_pairs(sequences, global_features, selection)
     pairs = sequential | retrieval
@@ -110,9 +115,10 @@ def select_pairs(database, global_features, selection):
     return sorted(pairs)
 
 
-def match_features(workspace_path, matcher, selection, num_threads=8):
+def match_features(workspace_path, matcher, selection, video_starts, num_threads=8):
     """Matches the selected pairs of `<workspace_path>/database.db` and writes
-    each pair's matches and verified two-view geometry back into it.
+    each pair's matches and verified two-view geometry back into it; pairs stay
+    within the video `video_starts` places each image in.
 
     Pairs the database already holds a two-view geometry for are left alone, so
     an interrupted run resumes rather than restarting. The features of every
@@ -136,6 +142,7 @@ def match_features(workspace_path, matcher, selection, num_threads=8):
             database,
             read_global_features(workspace_path / GLOBAL_FEATURES_FILENAME),
             selection,
+            video_starts,
         )
         # Per pair rather than one bulk read: read_two_view_geometry_num_inliers
         # reports only the pairs whose geometry has a usable configuration, so
