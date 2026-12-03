@@ -31,7 +31,7 @@ _RETRIEVAL_ROWS_PER_BLOCK = 1024
 @dataclass
 class PairSelection:
     num_sequential: int = 10
-    num_retrieval: int = 10
+    num_retrieval: int = 5
     num_retrieval_excluded: int = 50
 
 
