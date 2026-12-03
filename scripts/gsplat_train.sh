@@ -70,7 +70,7 @@ if [[ -n "${GSPLAT_LOCAL_DIR:-}" ]]; then
   DATA_PATH="${GSPLAT_LOCAL_DIR}/$(basename "$(realpath "${WORKSPACE_PATH}")")"
   INPUTS=()
   shopt -s nullglob
-  for input in "${WORKSPACE_PATH}"/{images,masks,depths,sparse,depth_points.ply} \
+  for input in "${WORKSPACE_PATH}"/{images,masks,depths,sparse,depth_points.ply,excluded_images.txt} \
       "${WORKSPACE_PATH}"/images_[0-9]*; do
     if [[ -e "${input}" ]]; then INPUTS+=("${input}"); fi
   done

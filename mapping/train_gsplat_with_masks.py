@@ -3,7 +3,9 @@
 
 gsplat's COLMAP dataset only carries one mask per camera (the undistortion
 ROI), so per-image masks are attached here instead: its __getitem__ is wrapped
-to load "<data_dir>/masks/<image_name>.png" alongside each image. Takes
+to load "<data_dir>/masks/<image_name>.png" alongside each image. Images
+listed in "<data_dir>/excluded_images.txt" (mapping/image_selection.py) are
+left out of both splits. Takes
 simple_trainer's own arguments, plus --job_parameters and --skip_render_images.
 """
 import concurrent.futures
@@ -331,6 +333,7 @@ from mapping.depth.point_cloud import POINT_CLOUD_NAME, read_point_cloud  # noqa
 from mapping.backend.depth_loss_schedule import schedule_depth_loss  # noqa: E402
 from mapping.file_listing import files_under  # noqa: E402
 from mapping.triton.progress import map_with_progress  # noqa: E402
+from mapping.image_selection import EXCLUDED_IMAGES_NAME, exclude_images  # noqa: E402
 from mapping.backend.per_image_metrics import record_per_image_metrics  # noqa: E402
 from mapping.backend.regularization import (  # noqa: E402
     regularize_anisotropy,
@@ -455,6 +458,9 @@ def cli_with_configuration(function, configuration, verbose=False):
     # simple_trainer's functions and classes are only reachable once
     # runpy has defined them, through the globals of its main.
     record_per_image_metrics(function.__globals__["Runner"])
+    excluded_images_path = os.path.join(configuration.data_dir, EXCLUDED_IMAGES_NAME)
+    if os.path.exists(excluded_images_path):
+        exclude_images(Dataset, excluded_images_path)
     save_scene_transform(function.__globals__, configuration.result_dir)
     if render_images_skipped:
         skip_render_images(function.__globals__)

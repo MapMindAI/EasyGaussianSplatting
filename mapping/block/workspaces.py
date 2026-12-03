@@ -2,8 +2,8 @@
 """One COLMAP workspace per training block (doc/block_training.md).
 
 A block's workspace holds, in sparse/0, the poses of its training images and
-the SfM points they observe, and links the scene workspace's images/, depths/
-and masks/. gsplat_train.sh then trains it like any workspace: its
+the SfM points they observe, and links the scene workspace's images/, depths/,
+masks/ and excluded_images.txt. gsplat_train.sh then trains it like any workspace: its
 segmentation and depth stages find every mask and depth already written, and
 only merge the block's own depth_points.ply from its images' depths.
 
@@ -19,7 +19,9 @@ import os
 
 import pycolmap
 
-LINKED_FOLDERS = ("images", "depths", "masks")
+from mapping.image_selection import EXCLUDED_IMAGES_NAME
+
+LINKED_PATHS = ("images", "depths", "masks", EXCLUDED_IMAGES_NAME)
 
 
 def held_out(image_names, test_every):
@@ -61,9 +63,9 @@ def write_block_workspace(workspace, reconstruction, observed, image_names, dire
     model_dir = os.path.join(directory, "sparse", "0")
     os.makedirs(model_dir, exist_ok=True)
     block_reconstruction(reconstruction, observed, image_names).write(model_dir)
-    for folder in LINKED_FOLDERS:
-        source, link = os.path.join(workspace, folder), os.path.join(directory, folder)
-        if os.path.isdir(source) and not os.path.lexists(link):
+    for name in LINKED_PATHS:
+        source, link = os.path.join(workspace, name), os.path.join(directory, name)
+        if os.path.exists(source) and not os.path.lexists(link):
             # Relative, so the links hold wherever the output folder is mounted.
             os.symlink(os.path.relpath(source, directory), link)
 

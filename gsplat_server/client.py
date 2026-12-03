@@ -12,19 +12,20 @@ import grpc
 from gsplat_server.parameters import load_default_parameters, load_parameters
 from gsplat_server.proto import gsplat_pb2, gsplat_pb2_grpc
 
-UPLOADED_SUBDIRECTORIES = ("images", "sparse", "masks")
+UPLOADED_PATHS = ("images", "sparse", "masks", "excluded_images.txt")
 CHUNK_SIZE = 1 << 20
 
 
 def archive_model(model_dir, archive_path):
-    present = [name for name in UPLOADED_SUBDIRECTORIES if (model_dir / name).is_dir()]
+    present = [name for name in UPLOADED_PATHS if (model_dir / name).exists()]
     if "images" not in present or "sparse" not in present:
         raise SystemExit(f"{model_dir} needs both an images/ and a sparse/ directory")
     # The payload is JPEG images and PNG masks, so deflating them spends
     # CPU over hundreds of MB for no useful size reduction.
     with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_STORED) as archive:
         for name in present:
-            for path in sorted((model_dir / name).rglob("*")):
+            root = model_dir / name
+            for path in [root] if root.is_file() else sorted(root.rglob("*")):
                 if path.is_file():
                     archive.write(path, path.relative_to(model_dir))
     print(f"Packed {', '.join(present)} into {archive_path.stat().st_size / 1e6:.0f} MB")

@@ -110,14 +110,35 @@ Inside the container, `scripts/run_panorama_mapping.sh <workspace> [output_size]
 an MP4 beside it (`output_size` defaults to `8000x4000`; existing MP4s at that
 size are kept), then runs the mapping on the workspace, on Triton when
 `TRITON_URL` is set and in-process otherwise. It runs `--stage database`,
-`extraction`, `matching`, then `mapping`, each in a fresh process:
+`extraction`, `matching`, then `mapping`, each in a fresh process, then
+[image selection](#leaving-images-out-of-training):
 
 ```
 scripts/run_panorama_mapping.sh data/pano_mapping 4000x2000 --frame-rate 1
 ```
 
 The workspace ends up holding `images/<face>/`, `database.db`,
-`global_features.npz`, and `sparse/0/`, which is what gsplat trains on.
+`global_features.npz`, `sparse/0/`, and `excluded_images.txt`, which is what
+gsplat trains on.
+
+## Leaving images out of training
+
+`python3 -m mapping.image_selection <workspace>` reads `sparse/0/` and lists
+the images training should skip in `<workspace>/excluded_images.txt`, one name
+per line. An image is listed when:
+
+* its triangulated points fill under `--min-point-coverage` (0.25) of an 8×8
+  grid over it: an up face of sky whose only points sit on a building's edge.
+  Raw point counts do not separate these, since clouds pass 100 points while a
+  plain facade or tree can fall below that.
+* an earlier kept image, in name order, sits within `--translation-factor`
+  (0.002) of the scene scale and looks within `--rotation-degrees` (10) of it:
+  a hovering or static camera, or a revisit of the same view.
+
+`0` turns either check off. On `data/wuxi_chongansi_complete` (8052 faces) the
+defaults list 1084: 524 up faces by coverage and no other face, and 97 hovering
+frames' worth of every face. The trainer drops the listed images from both
+splits when the file is present; delete it to train on every image.
 
 ## Georeferencing with the capture's GPS
 
@@ -176,7 +197,7 @@ centimetres on a clean one. The map is left alone, unaligned, when fewer than
 three frames have both a pose and a fix.
 
 The file stays in the mapping workspace. `gsplat_server/client.py` uploads
-`images/`, `sparse/` and `masks/` only, so a model trained on the server comes
+`images/`, `sparse/`, `masks/` and `excluded_images.txt` only, so a model trained on the server comes
 back in the `sparse/0/` frame but without it; keep the workspace, or carry the
 file yourself, to put the trained model back in world coordinates.
 

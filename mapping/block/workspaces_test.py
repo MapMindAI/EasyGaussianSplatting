@@ -41,6 +41,7 @@ def test_write_block_workspace_writes_the_model_and_links_the_folders(tmp_path):
     workspace = tmp_path / "workspace"
     for folder in ["images", "depths"]:
         (workspace / folder).mkdir(parents=True)
+    (workspace / "excluded_images.txt").write_text("a.jpg\n")
     directory = workspace / "block_training" / "blocks" / "block_00"
     reconstruction = scene()
     workspaces.write_block_workspace(
@@ -50,3 +51,4 @@ def test_write_block_workspace_writes_the_model_and_links_the_folders(tmp_path):
     assert len(written.points3D) == 1
     assert os.readlink(directory / "images") == "../../../images"
     assert (directory / "depths").is_dir() and not (directory / "masks").exists()
+    assert (directory / "excluded_images.txt").read_text() == "a.jpg\n"

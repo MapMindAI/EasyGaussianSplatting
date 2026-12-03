@@ -199,8 +199,9 @@ operate: `prune_opa` also sets the opacity reset floor (gsplat resets to
 [doc/gsplat_parameter_sweep.md](gsplat_parameter_sweep.md) for measured
 comparisons.
 
-The directory must hold `images/` and `sparse/`; a `masks/` directory is
-uploaded too if present (see `mapping/triton/segment_people.py`). Nothing else is uploaded, so an earlier
+The directory must hold `images/` and `sparse/`; a `masks/` directory and an
+`excluded_images.txt` are uploaded too if present (see
+`mapping/triton/segment_people.py` and `mapping/image_selection.py`). Nothing else is uploaded, so an earlier
 `gsplat_output/` in the same directory costs nothing.
 
 Set `mask_people` and `mask_sky` independently to generate masks before

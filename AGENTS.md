@@ -88,6 +88,8 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── stitching.py          # Overlap stitching for the merge; not implemented yet.
 │   │   └── stitching_test.py     # The pass-through until stitching lands.
 │   ├── mapping_pipeline.py       # The four mapping stages end to end.
+│   ├── image_selection.py        # Images training leaves out: sparse coverage, repeated views.
+│   ├── image_selection_test.py   # Coverage, redundant views, and the dataset filter.
 │   ├── onnx_session.py           # ONNX Runtime sessions on CUDA, else the CPU; ImageNet normalization.
 │   ├── file_listing.py           # Files under a directory without a request per file.
 │   ├── file_listing_test.py      # Nested files, symlinked folders, and a missing directory.
@@ -99,7 +101,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   └── train_gsplat_with_masks.py # simple_trainer entrypoint; reads JobParameters.
 ├── scripts/
 │   ├── run_pipeline.sh           # Host: the whole pipeline in one `docker run`.
-│   ├── run_panorama_mapping.sh   # Container: stitch any INSV, then cube-map mapping.
+│   ├── run_panorama_mapping.sh   # Container: stitch any INSV, cube-map mapping, image selection.
 │   ├── docker_common.sh          # Shared helpers for the host-side scripts.
 │   ├── gsplat_env.sh             # Container: activate the gsplat conda env.
 │   ├── gsplat_train.sh           # Container: train a splat from a workspace.
