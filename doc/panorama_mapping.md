@@ -27,11 +27,11 @@ and solves the scene with global SfM (GLOMAP):
    so `--face-size` sets the stored resolution rather than the detector's. Each
    image keeps its 512 strongest detections, LightGlue's exported input size.
 3. **Matching** — LightGlue over two sets of candidate pairs: each image
-   against the next `--num-sequential` images of the same cube face, and
-   against its `--num-retrieval` nearest images by SALAD descriptor. Retrieval
-   skips same-face images within `--num-retrieval-excluded` frames, which
-   sequential matching already covers, so what it contributes is revisits of a
-   place from elsewhere in the capture. Faces are matched only against
+   against the next `--num-sequential` images of the same cube face and video,
+   and against its `--num-retrieval` nearest images by SALAD descriptor.
+   Retrieval skips same-face images of the same video within
+   `--num-retrieval-excluded` frames, which sequential matching already covers,
+   so what it contributes is revisits of a place from elsewhere in the capture. Faces are matched only against
    themselves: 90-degree faces of one panorama do not overlap, and the rig, not
    a match, is what ties them together.
 4. **Global mapping** — `pycolmap.global_mapping` into `sparse/0/`. The cube

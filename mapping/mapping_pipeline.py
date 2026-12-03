@@ -260,10 +260,12 @@ def run_pipeline(workspace_path, triton_url, selection, frame_rate=2.0,
         run_extraction_stage(workspace_path, triton_url, keypoint_threshold, num_threads)
     if stage in ("all", "matching"):
         logging.info("Stage 3/4: matching")
+        videos = sampled_videos(discover_required_videos(workspace_path), frame_rate)
         match_features(
             workspace_path,
             FeatureMatcher(triton_url, match_threshold),
             selection,
+            [video.start_frame_index for video in videos],
             num_threads,
         )
     if stage in ("all", "mapping"):

@@ -37,6 +37,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── onnx_models_test.py   # SALAD input and SuperPoint keypoint scaling.
 │   │   ├── extraction.py         # Features into the database and its sidecar.
 │   │   ├── matching.py           # Pair selection and LightGlue matching.
+│   │   ├── matching_test.py      # Pair selection within one video.
 │   │   ├── segment_people.py     # Person and sky masks for the training images.
 │   │   ├── segment_people_test.py # Mask helpers and the sky toggle.
 │   │   └── progress.py           # Thread pool with a progress bar.
