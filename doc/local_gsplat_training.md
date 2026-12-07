@@ -125,7 +125,8 @@ on (2 bytes per depth-map pixel).
 (the file's own bytes for an undistorted JPEG, otherwise re-encoded at quality
 95) and decodes every batch with nvJPEG on the GPU: about 0.5–1 MB per
 1920 × 1920 image rather than 11 MB, with no CPU decode or full-size copy per
-step. Masks and depths are cached as under `--cache_images`.
+step. Filtered depth maps go to GPU memory (2 bytes per depth-map pixel), and
+the depth supervision of each batch is built there; masks stay in host RAM.
 
 When the workspace sits on a slow network mount, set `GSPLAT_LOCAL_DIR` to a
 local-disk directory (not a `tmpfs`, which counts as RAM): `gsplat_train.sh`
