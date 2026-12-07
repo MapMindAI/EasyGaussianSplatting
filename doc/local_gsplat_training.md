@@ -36,6 +36,9 @@ docker run -it --rm --gpus all --shm-size=8g \
 Direct invocation of `segment_people.py` enables both models by default.
 `--no-mask-people` skips Mask R-CNN, and `--no-mask-sky` skips the U²-Net sky
 model, which needs `models/skyseg.onnx` (see [tools.md](tools.md#sky-segmentation)).
+Training leaves out the images listed in the workspace's `excluded_images.txt`
+when present (see [panorama_mapping.md](panorama_mapping.md#leaving-images-out-of-training)).
+
 Training works without `masks/`. With `--job_parameters`, training and the depth
 cloud read it only when `mask_people` or `mask_sky` is set.
 
@@ -120,7 +123,8 @@ on (2 bytes per depth-map pixel).
 
 When the workspace sits on a slow network mount, set `GSPLAT_LOCAL_DIR` to a
 local-disk directory (not a `tmpfs`, which counts as RAM): `gsplat_train.sh`
-copies `images*/`, `masks/`, `depths/`, `sparse/`, and `depth_points.ply` to
+copies `images*/`, `masks/`, `depths/`, `sparse/`, `depth_points.ply`, and
+`excluded_images.txt` to
 `$GSPLAT_LOCAL_DIR/<workspace name>` after segmentation and depth, skipping
 files an earlier run copied, and trains from there. Results still go to
 `result_dir`.
