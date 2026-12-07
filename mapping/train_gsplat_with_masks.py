@@ -6,7 +6,8 @@ ROI), so per-image masks are attached here instead: its __getitem__ is wrapped
 to load "<data_dir>/masks/<image_name>.png" alongside each image. Images
 listed in "<data_dir>/excluded_images.txt" (mapping/image_selection.py) are
 left out of both splits. Takes
-simple_trainer's own arguments, plus --job_parameters and --skip_render_images.
+simple_trainer's own arguments, plus --job_parameters, --skip_render_images, and
+--cache_images_gpu.
 """
 import concurrent.futures
 import functools
@@ -86,6 +87,92 @@ def attach_masks(dataset_class):
 
     dataset_class.__getitem__ = __getitem__
     cache_with_images(dataset_class, "training_masks", packed_training_mask)
+
+
+def encoded_image(dataset, item):
+    """JPEG bytes of one item's image as a CPU uint8 tensor.
+
+    An undistorted JPEG keeps its file's bytes; any other image is decoded,
+    undistorted, and re-encoded.
+    """
+    import torchvision
+
+    index = dataset.indices[item]
+    path = dataset.parser.image_paths[index]
+    distorted = len(dataset.parser.params_dict[dataset.parser.camera_ids[index]]) > 0
+    if not distorted and path.lower().endswith((".jpg", ".jpeg")):
+        return torchvision.io.read_file(path)
+    image = torch.from_numpy(dataset._load_image(item))
+    return torchvision.io.encode_jpeg(image.permute(2, 0, 1).contiguous(), quality=95)
+
+
+def collate_without_images(batch):
+    for data in batch:
+        del data["image"]
+    return torch.utils.data.default_collate(batch)
+
+
+class DecodingLoader(torch.utils.data.DataLoader):
+    """A DataLoader that, over a dataset with `encoded_images`, decodes each
+    batch's images on the GPU instead of collating them in the workers."""
+
+    def __init__(self, dataset, *args, **kwargs):
+        self.decodes_images = getattr(dataset, "encoded_images", None) is not None
+        if self.decodes_images:
+            kwargs["collate_fn"] = collate_without_images
+        super().__init__(dataset, *args, **kwargs)
+
+    def __iter__(self):
+        batches = super().__iter__()
+        return (self.decode(data) for data in batches) if self.decodes_images else batches
+
+    def decode(self, data):
+        import torchvision
+
+        items = data["image_id"].tolist()
+        images = torchvision.io.decode_jpeg(
+            [self.dataset.encoded_images[item] for item in items],
+            mode=torchvision.io.ImageReadMode.RGB, device="cuda")
+        data["image"] = torch.stack(images).permute(0, 2, 3, 1)
+        if self.dataset.depth_maps_on_gpu is not None:
+            height, width = data["image"].shape[1:3]
+            points, depths = zip(*(self.dataset.depth_supervision_on_gpu(item, width, height)
+                                   for item in items))
+            data["points"], data["depths"] = torch.stack(points), torch.stack(depths)
+        return data
+
+
+def cache_encoded_images(dataset_class):
+    """Under --cache_images_gpu, keep every training image JPEG-encoded in host
+    memory and decode each batch with nvJPEG on the GPU.
+
+    `images` holds zero-stride placeholders, so the mask and depth wrappers
+    still read each image's size. Applied before them, so their caches see the
+    placeholders.
+    """
+    def preload_images(self, *args, **kwargs):
+        assert self.patch_size is None, "images are decoded whole, after the crop would apply"
+        self.encoded_images = []
+        cached_bytes = 0
+        with concurrent.futures.ThreadPoolExecutor(16) as pool, tqdm.tqdm(
+                total=len(self), desc="Caching encoded images", unit="image") as progress:
+            for data in pool.map(functools.partial(encoded_image, self), range(len(self))):
+                self.encoded_images.append(data)
+                cached_bytes += data.numel()
+                progress.update()
+                if len(self.encoded_images) % 200 == 0 or len(self.encoded_images) == len(self):
+                    free_bytes, _ = torch.cuda.mem_get_info()
+                    progress.set_postfix(cache=f"{cached_bytes / 2**30:.2f} GiB",
+                                         gpu_free=f"{free_bytes / 2**30:.1f} GiB")
+        sizes = (self.parser.imsize_dict[self.parser.camera_ids[index]] for index in self.indices)
+        self.images = [torch.zeros((), dtype=torch.uint8).expand(height, width, 3)
+                       for width, height in sizes]
+
+    dataset_class.encoded_images = None
+    dataset_class.depth_maps_on_gpu = None
+    dataset_class.preload_images = preload_images
+    # simple_trainer builds its trainloader here; any loader over an uncached dataset is unchanged.
+    torch.utils.data.DataLoader = DecodingLoader
 
 
 def resize_image(source_path, resized_path, factor):
@@ -193,6 +280,8 @@ def attach_depths(dataset_class, depth_filter):
     def __getitem__(self, item):
         self.load_depths = False
         data = original_getitem(self, item)
+        if self.depth_maps_on_gpu is not None:
+            return data
         assert self.patch_size is None, "depths are not cropped along with patches"
         height, width = data["image"].shape[:2]
         depth = (self.filtered_depths[item] if self.filtered_depths is not None
@@ -209,8 +298,33 @@ def attach_depths(dataset_class, depth_filter):
         self.load_depths = False
         return filtered_depth(self, item, original_getitem(self, item))
 
+    def depth_supervision_on_gpu(self, item, width, height):
+        """depth_rows and depth_supervision_in_normalized_frame on the GPU."""
+        depth = self.depth_maps_on_gpu[item]
+        if depth is None:
+            return torch.zeros((0, 2), device="cuda"), torch.zeros(0, device="cuda")
+        map_height, map_width = depth.shape
+        lines, columns = torch.nonzero(depth > 0, as_tuple=True)
+        x = ((columns + 0.5) * (width / map_width) - 0.5).clamp(0, width - 1)
+        y = ((lines + 0.5) * (height / map_height) - 0.5).clamp(0, height - 1)
+        depths = depth[lines, columns].float() * float(similarity_scale(self.parser.transform))
+        return torch.stack([x, y], dim=-1), depths
+
     dataset_class.__getitem__ = __getitem__
+    dataset_class.depth_supervision_on_gpu = depth_supervision_on_gpu
     cache_with_images(dataset_class, "filtered_depths", load_filtered_depth)
+    original_preload = dataset_class.preload_images
+
+    def preload_images(self, *args, **kwargs):
+        original_preload(self, *args, **kwargs)
+        # Under --cache_images_gpu, DecodingLoader then builds the supervision.
+        if getattr(self, "encoded_images", None) is not None:
+            self.depth_maps_on_gpu = [None if depth is None else torch.from_numpy(depth).cuda()
+                                      for depth in self.filtered_depths]
+            self.filtered_depths = None
+
+    dataset_class.depth_maps_on_gpu = None
+    dataset_class.preload_images = preload_images
 
 
 # Rendered depth below this fraction of the scene scale means the ray hit
@@ -347,6 +461,7 @@ from mapping.backend.world_frame import (  # noqa: E402
     capture_scene_transform,
     depth_supervision_in_normalized_frame,
     export_in_colmap_frame,
+    similarity_scale,
 )
 
 
@@ -471,6 +586,12 @@ gsplat.distributed.cli = cli_with_configuration
 render_images_skipped = "--skip_render_images" in sys.argv
 if render_images_skipped:
     sys.argv.remove("--skip_render_images")
+if "--cache_images_gpu" in sys.argv:
+    # simple_trainer preloads under --cache_images; cache_encoded_images decides what.
+    sys.argv.remove("--cache_images_gpu")
+    if "--cache_images" not in sys.argv:
+        sys.argv.append("--cache_images")
+    cache_encoded_images(Dataset)
 parameters = load_job_parameters()
 strategy_classes = [gsplat.strategy.DefaultStrategy, gsplat.strategy.MCMCStrategy]
 if parameters is not None and parameters.stop_regularization_after_refinement:
