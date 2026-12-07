@@ -6,7 +6,8 @@ ROI), so per-image masks are attached here instead: its __getitem__ is wrapped
 to load "<data_dir>/masks/<image_name>.png" alongside each image. Images
 listed in "<data_dir>/excluded_images.txt" (mapping/image_selection.py) are
 left out of both splits. Takes
-simple_trainer's own arguments, plus --job_parameters and --skip_render_images.
+simple_trainer's own arguments, plus --job_parameters, --skip_render_images, and
+--cache_images_gpu.
 """
 import concurrent.futures
 import functools
@@ -86,6 +87,87 @@ def attach_masks(dataset_class):
 
     dataset_class.__getitem__ = __getitem__
     cache_with_images(dataset_class, "training_masks", packed_training_mask)
+
+
+def encoded_image(dataset, item):
+    """JPEG bytes of one item's image as a CPU uint8 tensor.
+
+    An undistorted JPEG keeps its file's bytes; any other image is decoded,
+    undistorted, and re-encoded.
+    """
+    import torchvision
+
+    index = dataset.indices[item]
+    path = dataset.parser.image_paths[index]
+    distorted = len(dataset.parser.params_dict[dataset.parser.camera_ids[index]]) > 0
+    if not distorted and path.lower().endswith((".jpg", ".jpeg")):
+        return torchvision.io.read_file(path)
+    image = torch.from_numpy(dataset._load_image(item))
+    return torchvision.io.encode_jpeg(image.permute(2, 0, 1).contiguous(), quality=95)
+
+
+def collate_without_images(batch):
+    for data in batch:
+        del data["image"]
+    return torch.utils.data.default_collate(batch)
+
+
+class DecodingLoader(torch.utils.data.DataLoader):
+    """A DataLoader that, over a dataset with `encoded_images`, decodes each
+    batch's images on the GPU instead of collating them in the workers."""
+
+    def __init__(self, dataset, *args, **kwargs):
+        self.decodes_images = getattr(dataset, "encoded_images", None) is not None
+        if self.decodes_images:
+            kwargs["collate_fn"] = collate_without_images
+        super().__init__(dataset, *args, **kwargs)
+
+    def __iter__(self):
+        batches = super().__iter__()
+        return (self.decode(data) for data in batches) if self.decodes_images else batches
+
+    def decode(self, data):
+        import torchvision
+
+        images = torchvision.io.decode_jpeg(
+            [self.dataset.encoded_images[item] for item in data["image_id"].tolist()],
+            mode=torchvision.io.ImageReadMode.RGB,
+            device=torch.device("cuda", torch.cuda.current_device()),
+        )
+        data["image"] = torch.stack(images).permute(0, 2, 3, 1)
+        return data
+
+
+def cache_encoded_images(dataset_class):
+    """Under --cache_images_gpu, keep every training image JPEG-encoded in host
+    memory and decode each batch with nvJPEG on the GPU.
+
+    `images` holds zero-stride placeholders, so the mask and depth wrappers
+    still read each image's size. Applied before them, so their caches see the
+    placeholders.
+    """
+    def preload_images(self, *args, **kwargs):
+        assert self.patch_size is None, "images are decoded whole, after the crop would apply"
+        self.encoded_images = []
+        cached_bytes = 0
+        with concurrent.futures.ThreadPoolExecutor(16) as pool, tqdm.tqdm(
+                total=len(self), desc="Caching encoded images", unit="image") as progress:
+            for data in pool.map(functools.partial(encoded_image, self), range(len(self))):
+                self.encoded_images.append(data)
+                cached_bytes += data.numel()
+                progress.update()
+                if len(self.encoded_images) % 200 == 0 or len(self.encoded_images) == len(self):
+                    free_bytes, _ = torch.cuda.mem_get_info()
+                    progress.set_postfix(cache=f"{cached_bytes / 2**30:.2f} GiB",
+                                         gpu_free=f"{free_bytes / 2**30:.1f} GiB")
+        sizes = (self.parser.imsize_dict[self.parser.camera_ids[index]] for index in self.indices)
+        self.images = [torch.zeros((), dtype=torch.uint8).expand(height, width, 3)
+                       for width, height in sizes]
+
+    dataset_class.encoded_images = None
+    dataset_class.preload_images = preload_images
+    # simple_trainer builds its trainloader here; any loader over an uncached dataset is unchanged.
+    torch.utils.data.DataLoader = DecodingLoader
 
 
 def resize_image(source_path, resized_path, factor):
@@ -471,6 +553,12 @@ gsplat.distributed.cli = cli_with_configuration
 render_images_skipped = "--skip_render_images" in sys.argv
 if render_images_skipped:
     sys.argv.remove("--skip_render_images")
+if "--cache_images_gpu" in sys.argv:
+    # simple_trainer preloads under --cache_images; cache_encoded_images decides what.
+    sys.argv.remove("--cache_images_gpu")
+    if "--cache_images" not in sys.argv:
+        sys.argv.append("--cache_images")
+    cache_encoded_images(Dataset)
 parameters = load_job_parameters()
 strategy_classes = [gsplat.strategy.DefaultStrategy, gsplat.strategy.MCMCStrategy]
 if parameters is not None and parameters.stop_regularization_after_refinement:
