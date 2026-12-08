@@ -25,6 +25,7 @@ strategy: STRATEGY_MCMC
 cap_max: 30000000
 # Relocate Gaussians at or below this opacity during refinement.
 min_opacity: 0.005
+mcmc_prune_keep_cap_max: true
 
 # Spherical-harmonic degree for view-dependent colour.
 sh_degree: 0
