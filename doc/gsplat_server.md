@@ -179,6 +179,8 @@ after updating the schema.
 The Gaussian learning rates match `simple_trainer` by default, except
 `opacities_lr` 0.005 with `min_opacity` 0.01 and `opacity_reg_weight` 0.01, the best
 cell of the [opacity grid sweep](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Opacity-Grid-Sweep).
+`gsplat_train_large.proto.txt` lowers them to 0.001 and 0.005: at 30M Gaussians
+the higher rate kept relocating a third of them and cost 1.9 dB PSNR.
 They can be overridden as `means_lr`, `scales_lr`, `opacities_lr`, `quats_lr`, `sh0_lr`,
 or `shN_lr`; `pose_opt_lr` controls pose optimization when `pose_opt` is true.
 
