@@ -7,3 +7,6 @@
 [submodule "third_party/EasyTensorRT"]
 	path = third_party/EasyTensorRT
 	url = https://github.com/MapMindAI/EasyTensorRT.git
+[submodule "third_party/Difix3D"]
+	path = third_party/Difix3D
+	url = https://github.com/nv-tlabs/Difix3D.git
