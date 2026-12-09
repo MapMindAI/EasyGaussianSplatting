@@ -117,7 +117,12 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 ├── third_party/
 │   ├── gsplat/                   # gsplat submodule the training stage uses.
 │   ├── colmap/                   # COLMAP source the Jetson image builds from.
+│   ├── Difix3D/                  # Difix pipeline the video refinement loads.
 │   └── EasyTensorRT/             # Triton server and clients for the features.
+├── video_refinement/             # Rendered-video restoration (doc/video_refinement.md).
+│   ├── difix_sequential.py       # Difix on each frame, the previous enhanced frame as reference.
+│   ├── difix_sequential_test.py  # Probe summary, frame selection, and the contact sheet.
+│   └── requirements.txt          # Difix3D's pinned dependencies.
 ├── conftest.py                   # Puts the repo root on sys.path for the tests.
 ├── LICENSE                       # Apache 2.0, as gsplat.
 ├── pytest.ini                    # Points pytest at the tested packages.

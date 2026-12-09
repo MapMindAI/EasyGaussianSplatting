@@ -1,0 +1,9 @@
+# Difix3D's pins (third_party/Difix3D/requirements.txt); install over a CUDA build of torch.
+diffusers==0.25.1
+huggingface-hub==0.25.1
+transformers==4.38.0
+peft==0.9.0
+accelerate
+einops
+numpy<2
+Pillow

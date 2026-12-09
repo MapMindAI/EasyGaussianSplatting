@@ -116,6 +116,8 @@ Built from `artifacts/docker/dev.dockerfile`:
 See [doc/tools.md](doc/tools.md).
 For direct local training from a completed COLMAP workspace, see
 [doc/local_gsplat_training.md](doc/local_gsplat_training.md).
+To restore a rendered video with Difix, see
+[doc/video_refinement.md](doc/video_refinement.md).
 
 ## Reconstructing a capture
 
