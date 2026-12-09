@@ -76,8 +76,8 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── regularization_test.py # The step gate on both terms, and the anisotropy penalty.
 │   │   ├── split_ply.py          # Bisect a splat PLY into parts under 2 GiB and 15M Gaussians.
 │   │   ├── split_ply_test.py     # PLY round trip, bisection, and both limits.
-│   │   ├── world_frame.py        # Undo gsplat's world normalization on export.
-│   │   └── world_frame_test.py   # Similarity inverse and the export wiring.
+│   │   ├── world_frame.py        # Undo gsplat's world normalization on export; drop half-float-unrepresentable Gaussians.
+│   │   └── world_frame_test.py   # Similarity inverse, the export wiring, and the dropped Gaussians.
 │   ├── block/                    # Block training of large scenes (doc/block_training.md).
 │   │   ├── partition.py          # Grid, tree, and covisibility-graph training blocks.
 │   │   ├── partition_test.py     # Splits, ownership, expansion, and frame assignment.

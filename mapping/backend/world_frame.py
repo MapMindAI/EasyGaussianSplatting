@@ -6,7 +6,8 @@ the raw parameters, so the saved point cloud lands in that frame rather than the
 input model's. The inverse similarity returns the means to the COLMAP frame and
 carries the Gaussian orientations and their (log) sizes along with it. The
 forward direction is here too, for the depth supervision that arrives in the
-COLMAP frame and has to reach the one the renderer measures in.
+COLMAP frame and has to reach the one the renderer measures in. Export also
+drops the Gaussians a half-float viewer cannot represent.
 """
 import math
 import os
@@ -17,6 +18,10 @@ import numpy as np
 # simple_trainer and the datasets package it imports, as gsplat ships them.
 GSPLAT_EXAMPLES_DIR = str(pathlib.Path(os.environ.get(
     "GSPLAT_DIR", pathlib.Path(__file__).resolve().parents[2] / "third_party" / "gsplat")) / "examples")
+
+# Viewers that hold scales as half floats, such as the Unity plugin, reject a
+# file with any axis wider than the largest half float.
+MAX_LOG_SCALE = math.log(float(np.finfo(np.float16).max))
 
 
 def _rotation_quaternion(matrix):
@@ -119,6 +124,28 @@ def depth_supervision_in_normalized_frame(transform, rows, width, height):
     return points, depths.astype(np.float32)
 
 
+def representable(means, scales, quats, opacities):
+    """Mask of the Gaussians with finite values and every log-scale up to MAX_LOG_SCALE."""
+    keep = np.isfinite(opacities) & (scales <= MAX_LOG_SCALE).all(axis=1)
+    for values in (means, scales, quats):
+        keep &= np.isfinite(values).all(axis=1)
+    return keep
+
+
+def drop_unrepresentable(splats):
+    """`splats`, tensors keyed as `export_splats` takes them, less the Gaussians
+    `representable` rejects."""
+    keep = representable(*(splats[key].detach().cpu().numpy()
+                           for key in ("means", "scales", "quats", "opacities")))
+    if keep.all():
+        return splats
+    print(f"Export drops {int((~keep).sum())} unrepresentable Gaussians", flush=True)
+    index = np.flatnonzero(keep)
+    # The exporter moves everything to the CPU anyway; gathering there spares
+    # the GPU a second copy of every field.
+    return {key: value.detach().cpu()[index] for key, value in splats.items()}
+
+
 _scene_transform = None
 
 
@@ -136,7 +163,8 @@ def capture_scene_transform(parser_class):
 
 
 def export_in_colmap_frame(exporter_module):
-    """Make `export_splats` write point clouds in the input COLMAP frame.
+    """Make `export_splats` write point clouds in the input COLMAP frame, less
+    the Gaussians `representable` rejects.
 
     `simple_trainer` imports `export_splats` from `gsplat`, so replacing the
     attribute reaches it; the transform `capture_scene_transform` recorded is
@@ -164,6 +192,8 @@ def export_in_colmap_frame(exporter_module):
             kwargs["means"] = means.new_tensor(restored[0])
             kwargs["scales"] = scales.new_tensor(restored[1])
             kwargs["quats"] = quats.new_tensor(restored[2])
+        kwargs.update(drop_unrepresentable(
+            {key: kwargs[key] for key in ("means", "scales", "quats", "opacities", "sh0", "shN")}))
         return original_export(*args, **kwargs)
 
     exporter_module.export_splats = export_splats
