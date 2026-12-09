@@ -1,6 +1,7 @@
 import argparse
 import pathlib
 
+import numpy as np
 import pytest
 from PIL import Image
 
@@ -29,10 +30,12 @@ def test_summarize_probe_without_audio():
     assert difix_sequential.summarize_probe(probe, pathlib.Path("video.mp4"))["audio"] == []
 
 
-def test_parse_size_requires_multiples_of_eight():
-    assert difix_sequential.parse_size("1024x576") == (1024, 576)
+def test_parse_processing_size_requires_multiples_of_eight():
+    assert difix_sequential.parse_processing_size("1024x576") == (1024, 576)
+    assert difix_sequential.parse_processing_size("full") is None
+    assert difix_sequential.parse_processing_size("INPUT") is None
     with pytest.raises(argparse.ArgumentTypeError):
-        difix_sequential.parse_size("1920x1081")
+        difix_sequential.parse_processing_size("1920x1081")
 
 
 def test_representative_frames_include_first_middle_and_last():
@@ -49,3 +52,57 @@ def test_contact_sheet_places_original_and_enhanced_side_by_side():
     assert sheet.size == (64, 2 * (28 + 16))
     assert sheet.getpixel((16, 36)) == (255, 0, 0)
     assert sheet.getpixel((48, 36)) == (0, 0, 255)
+
+
+def textured_image(seed: int) -> Image.Image:
+    rng = np.random.default_rng(seed)
+    return Image.fromarray(rng.integers(0, 256, (64, 64, 3), dtype=np.uint8))
+
+
+def test_optical_flow_motion_is_zero_for_identical_frames_and_grows_with_displacement():
+    frame = textured_image(7)
+    shifted = Image.fromarray(np.roll(np.asarray(frame), 8, axis=1))
+    assert difix_sequential.optical_flow_motion(frame, frame) == 0.0
+    assert difix_sequential.optical_flow_motion(frame, shifted) > 0.01
+
+
+def test_keyframe_reference_is_held_until_motion_reaches_the_threshold(monkeypatch):
+    motions = iter([0.01, 0.02, 0.09, 0.01])
+    monkeypatch.setattr(difix_sequential, "optical_flow_motion", lambda *_: next(motions))
+    originals = [textured_image(index) for index in range(5)]
+    enhanced = [Image.new("RGB", (64, 64), colour) for colour in ("red", "green", "blue", "white", "black")]
+    keyframes = difix_sequential.KeyframeReference(motion_threshold=0.05)
+
+    reference, starts_keyframe = keyframes.reference_for(originals[0])
+    assert reference is None and starts_keyframe
+    keyframes.commit(originals[0], enhanced[0], starts_keyframe)
+
+    reference, starts_keyframe = keyframes.reference_for(originals[1])
+    assert reference is enhanced[0] and not starts_keyframe
+    keyframes.commit(originals[1], enhanced[1], starts_keyframe)
+
+    reference, starts_keyframe = keyframes.reference_for(originals[2])
+    assert reference is enhanced[0] and not starts_keyframe
+    keyframes.commit(originals[2], enhanced[2], starts_keyframe)
+    assert keyframes.count == 1
+
+    reference, starts_keyframe = keyframes.reference_for(originals[3])
+    assert reference is enhanced[2] and starts_keyframe
+    keyframes.commit(originals[3], enhanced[3], starts_keyframe)
+    assert keyframes.count == 2
+
+    reference, starts_keyframe = keyframes.reference_for(originals[4])
+    assert reference is enhanced[3] and not starts_keyframe
+
+
+def test_uniform_keyframe_is_replaced_without_optical_flow(monkeypatch):
+    monkeypatch.setattr(difix_sequential, "optical_flow_motion",
+                        lambda *_: pytest.fail("flow is undefined on a uniform keyframe"))
+    keyframes = difix_sequential.KeyframeReference(motion_threshold=0.05)
+    blank = Image.new("RGB", (64, 64), "white")
+    enhanced = Image.new("RGB", (64, 64), "blue")
+    keyframes.commit(blank, enhanced, True)
+
+    reference, starts_keyframe = keyframes.reference_for(textured_image(0))
+    assert reference is enhanced and starts_keyframe
+

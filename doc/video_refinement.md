@@ -2,15 +2,33 @@
 
 `video_refinement/difix_sequential.py` restores a rendered video with
 [Difix](https://github.com/nv-tlabs/Difix3D) (submodule `third_party/Difix3D`),
-frame by frame, each frame guided by the previous result:
+frame by frame, each frame guided by the latest enhanced keyframe:
 
 ```text
-O_0 = Difix(I_0)                  # nvidia/difix
-O_t = Difix_ref(I_t, O_{t-1})     # nvidia/difix_ref, t = 1 … N-1
+K_0 = O_0 = Difix(I_0)                 # nvidia/difix
+O_t = Difix_ref(I_t, K)                # nvidia/difix_ref
+if movement(K's original, I_t) ≥ threshold: K = O_t
 ```
 
-`I_t` is always the original frame; the reference is always the previous
-*enhanced* frame. No depth, poses, flow, blending or sharpening.
+The reference is held across frames and replaced only when the view has moved
+enough, measured by optical flow between the keyframe's original frame and
+`I_t`. When the threshold is crossed, `O_t` is produced with the previous
+enhanced frame as reference and then becomes the new keyframe, so a stale
+reference is never used on the transition frame. No depth, poses, warping,
+blending or sharpening; optical flow only selects keyframes.
+
+## Reference keyframes
+
+| Setting | Value |
+| --- | --- |
+| Optical flow | OpenCV DIS (medium preset) on grayscale frames resized to 256 px wide |
+| Movement metric | Mean flow magnitude divided by frame width |
+| Threshold | `--keyframe-motion-threshold`, default 0.05 (5% of width) |
+| Uniform keyframe | Replaced immediately when its grayscale standard deviation is below 5, since optical flow is undefined there (fade-ins) |
+
+A larger threshold holds each keyframe longer, reducing drift at the cost of a
+larger viewpoint difference from the reference. `config.json` records the
+threshold and the number of keyframes selected.
 
 ## Model settings
 
@@ -19,15 +37,15 @@ From the Difix3D README and `src/inference_difix.py`:
 | Setting | Value |
 | --- | --- |
 | Loading | `DifixPipeline.from_pretrained(<folder>, trust_remote_code=True)` |
-| Call | `pipe("remove degradation", image=I_t, ref_image=O_{t-1}, num_inference_steps=1, timesteps=[199], guidance_scale=0.0)` |
+| Call | `pipe("remove degradation", image=I_t, ref_image=K, num_inference_steps=1, timesteps=[199], guidance_scale=0.0)` |
 | Precision | float32 |
-| Processing size | 1024×576 (`--processing-size`), Lanczos resize in and back out, as `Difix.sample` |
+| Processing size | Input size (`--processing-size full`, the default), rounded down to a multiple of 8; Lanczos resize in and back out, as `Difix.sample` |
 | Seed | 42; the generator is reseeded every frame, since the VAE samples its latent |
 | Encoding | libx264 CRF 12, preset slow, yuv420p; audio copied |
 
-The pipeline itself runs at whatever size it is given; Difix was trained and
-is run by `inference_difix.py` at 1024×576. For a non-16:9 input pass a
-size of the input's aspect ratio, e.g. `--processing-size 768x768`.
+Difix was trained and is run by `inference_difix.py` at 1024×576. Full-size
+processing keeps the input's detail but costs much more attention memory and
+time; pass e.g. `--processing-size 1024x576` to run at the training size.
 
 `difix_ref`'s UNet module rewrites diffusers' `BasicTransformerBlock` on
 import to attend across image and reference, so the script runs the first
@@ -68,10 +86,11 @@ The output folder must not already hold frames. It receives:
 | `frames/%06d.png` | Every enhanced frame, lossless |
 | `side_by_side.mp4` | Original left, enhanced right |
 | `contact_sheet.png` | First, middle, last and evenly spaced frames, original \| enhanced |
-| `config.json` | Models, settings, seed, input video, GPU, library versions, timing and peak memory |
+| `config.json` | Models, settings, seed, keyframes, input video, GPU, library versions, timing and peak memory |
 
-For a short run first, use the 300-frame square video with
+For a short, low-memory run first, use the 300-frame square video with
 `--input data/video_refinement/front_pinhole_90fov_10hz_30s.mp4 --processing-size 768x768`.
+Raise `--keyframe-motion-threshold` to hold keyframes longer, e.g. `0.08`.
 
 ## Test videos
 
@@ -96,5 +115,6 @@ Watch `side_by_side.mp4` at full size and step through frames, judging:
 3. Objects and structure preserved, nothing hallucinated.
 4. Temporal consistency between consecutive frames; flicker or swimming textures.
 5. Whether wrong details accumulate: compare early and late rows of the contact sheet.
+6. Keyframe transitions: no visible jump when the reference changes; `config.json` reports how many were selected.
 
 Timing and memory are in `config.json` under `performance`.

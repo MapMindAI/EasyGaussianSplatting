@@ -1,20 +1,26 @@
 """Sequential reference-guided video restoration with Difix.
 
-O_0 = Difix(I_0), then O_t = Difix_ref(I_t, O_{t-1}) for every later frame.
-See doc/video_refinement.md.
+O_0 = Difix(I_0). Each later frame is restored with the last enhanced keyframe
+as reference; the keyframe is replaced once optical flow between its original
+and the current frame shows enough movement. See doc/video_refinement.md.
 """
 
 import argparse
 import concurrent.futures
 import json
+import os
 import pathlib
 import platform
 import subprocess
 import sys
 import time
 
+import cv2
 import numpy as np
 from PIL import Image, ImageDraw
+
+# Full-size frames fragment the allocator; let PyTorch grow segments instead.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DIFIX_SOURCE = REPOSITORY_ROOT / "third_party" / "Difix3D" / "src"
@@ -24,7 +30,6 @@ DEFAULT_MODEL_DIRECTORY = pathlib.Path("/mnt/data/yeliu/Dev/data/models/difix")
 PROMPT = "remove degradation"
 TIMESTEP = 199
 GUIDANCE_SCALE = 0.0
-DEFAULT_PROCESSING_SIZE = (1024, 576)
 SEED = 42
 
 REQUIRED_WEIGHTS = (
@@ -35,9 +40,14 @@ REQUIRED_WEIGHTS = (
 X264 = ["-c:v", "libx264", "-preset", "slow", "-crf", "12", "-pix_fmt", "yuv420p"]
 CONTACT_SHEET_FRAMES = 7
 CONTACT_SHEET_TILE_WIDTH = 960
+FLOW_WIDTH = 256
+DEFAULT_KEYFRAME_MOTION_THRESHOLD = 0.05
+MIN_KEYFRAME_STANDARD_DEVIATION = 5.0
 
 
-def parse_size(text: str) -> tuple[int, int]:
+def parse_processing_size(text: str) -> tuple[int, int] | None:
+    if text.lower() in ("full", "input"):
+        return None
     width, height = (int(value) for value in text.lower().split("x"))
     if width % 8 or height % 8:
         raise argparse.ArgumentTypeError(f"{text}: width and height must be multiples of 8")
@@ -90,6 +100,51 @@ def read_frames(path: pathlib.Path, width: int, height: int):
         process.stdout.close()
         if process.wait() != 0:
             raise RuntimeError(f"ffmpeg failed decoding {path}")
+
+
+def grayscale_for_flow(image: Image.Image, width: int = FLOW_WIDTH) -> np.ndarray:
+    height = max(1, round(image.height * width / image.width))
+    return np.asarray(image.convert("L").resize((width, height), Image.BILINEAR))
+
+
+def optical_flow_motion(previous: Image.Image, current: Image.Image, width: int = FLOW_WIDTH) -> float:
+    """Mean optical-flow magnitude from one frame to another, as a fraction of the frame width."""
+    previous_gray = grayscale_for_flow(previous, width)
+    current_gray = grayscale_for_flow(current, width)
+    flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM).calc(previous_gray, current_gray, None)
+    return float(np.linalg.norm(flow, axis=2).mean()) / width
+
+
+class KeyframeReference:
+    """The enhanced keyframe Difix_ref is guided by, refreshed after enough movement."""
+
+    def __init__(self, motion_threshold: float = DEFAULT_KEYFRAME_MOTION_THRESHOLD):
+        self.motion_threshold = motion_threshold
+        self.original = None
+        self.enhanced = None
+        self.previous = None
+        self.count = 0
+
+    def reference_for(self, original: Image.Image) -> tuple[Image.Image | None, bool]:
+        """Reference for this frame, and whether this frame starts a new keyframe."""
+        if self.enhanced is None:
+            return None, True
+        if self._moved_enough(original):
+            return self.previous, True
+        return self.enhanced, False
+
+    def commit(self, original: Image.Image, enhanced: Image.Image, starts_keyframe: bool) -> None:
+        self.previous = enhanced
+        if starts_keyframe:
+            self.original = original
+            self.enhanced = enhanced
+            self.count += 1
+
+    def _moved_enough(self, original: Image.Image) -> bool:
+        # Optical flow is undefined on a near-uniform keyframe, such as a fade-in.
+        if grayscale_for_flow(self.original).std() < MIN_KEYFRAME_STANDARD_DEVIATION:
+            return True
+        return optical_flow_motion(self.original, original) >= self.motion_threshold
 
 
 def representative_frame_indices(frame_count: int) -> list[int]:
@@ -206,8 +261,11 @@ def main() -> None:
     parser.add_argument("--output", type=pathlib.Path, required=True, help="Output directory.")
     parser.add_argument("--model-directory", type=pathlib.Path, default=DEFAULT_MODEL_DIRECTORY,
                         help="Folder holding the difix and difix_ref checkpoints.")
-    parser.add_argument("--processing-size", type=parse_size, default=DEFAULT_PROCESSING_SIZE,
-                        help="WIDTHxHEIGHT the model runs at; inference_difix.py's default is 1024x576.")
+    parser.add_argument("--processing-size", type=parse_processing_size, default=None,
+                        help="WIDTHxHEIGHT, or 'full' for the input size (default).")
+    parser.add_argument("--keyframe-motion-threshold", type=float, default=DEFAULT_KEYFRAME_MOTION_THRESHOLD,
+                        help="Replace the reference keyframe once mean optical flow from its original reaches "
+                             "this fraction of the frame width (default 0.05).")
     parser.add_argument("--device", default="cuda:0")
     arguments = parser.parse_args()
 
@@ -227,8 +285,12 @@ def main() -> None:
         raise SystemExit(f"{frames_directory} already holds {len(stale_frames)} frames; use an empty output.")
 
     width, height = input_video["width"], input_video["height"]
+    processing_size = arguments.processing_size or (width - width % 8, height - height % 8)
+    if processing_size[0] <= 0 or processing_size[1] <= 0:
+        raise SystemExit(f"{width}x{height} is too small to process")
     print(f"{arguments.input}: {width}x{height} at {input_video['frame_rate']} fps, "
-          f"{input_video['frame_count']} frames, {input_video['duration_seconds']:.3f} s")
+          f"{input_video['frame_count']} frames, {input_video['duration_seconds']:.3f} s; "
+          f"Difix at {processing_size[0]}x{processing_size[1]}")
     sheet_indices = set(representative_frame_indices(input_video["frame_count"]))
     sheet_pairs = []
     frame_seconds = []
@@ -238,7 +300,7 @@ def main() -> None:
     def restore_and_save(pipeline, index: int, image: Image.Image, reference: Image.Image | None) -> Image.Image:
         torch.cuda.synchronize(arguments.device)
         start = time.perf_counter()
-        output = restore(pipeline, image, reference, arguments.processing_size, arguments.device)
+        output = restore(pipeline, image, reference, processing_size, arguments.device)
         torch.cuda.synchronize(arguments.device)
         frame_seconds.append(time.perf_counter() - start)
         pending_writes.append(
@@ -257,14 +319,18 @@ def main() -> None:
 
     # Standard Difix's UNet must run before difix_ref is loaded: difix_ref's UNet module patches
     # diffusers' BasicTransformerBlock to attend across two views on import.
+    keyframes = KeyframeReference(arguments.keyframe_motion_threshold)
     pipeline = load_pipeline(single_model, arguments.device)
-    enhanced_previous = restore_and_save(pipeline, 0, next(frames), None)
+    first = next(frames)
+    keyframes.commit(first, restore_and_save(pipeline, 0, first, None), True)
     del pipeline
     torch.cuda.empty_cache()
 
     pipeline = load_pipeline(reference_model, arguments.device)
     for index, current in enumerate(frames, start=1):
-        enhanced_previous = restore_and_save(pipeline, index, current, enhanced_previous)
+        reference, starts_keyframe = keyframes.reference_for(current)
+        enhanced = restore_and_save(pipeline, index, current, reference)
+        keyframes.commit(current, enhanced, starts_keyframe)
         if index % 50 == 0:
             print(f"frame {index}: {np.mean(frame_seconds[-50:]):.3f} s/frame", flush=True)
     writer.shutdown(wait=True)
@@ -289,7 +355,7 @@ def main() -> None:
         "peak_memory_reserved_gib": torch.cuda.max_memory_reserved(arguments.device) / 2**30,
     }
     configuration = {
-        "method": "O_0 = Difix(I_0); O_t = Difix_ref(I_t, O_{t-1})",
+        "method": "O_0 = Difix(I_0); O_t = Difix_ref(I_t, K) with K the last enhanced keyframe",
         "models": {"first_frame": str(single_model.resolve()), "later_frames": str(reference_model.resolve())},
         "model_parameters": {
             "prompt": PROMPT,
@@ -297,10 +363,19 @@ def main() -> None:
             "timesteps": [TIMESTEP],
             "guidance_scale": GUIDANCE_SCALE,
             "dtype": "float32",
-            "processing_size": list(arguments.processing_size),
+            "processing_size": list(processing_size),
             "resize_filter": "lanczos",
             "seed": SEED,
             "generator": "reseeded with the seed for every frame",
+        },
+        "reference_keyframes": {
+            "strategy": "hold the last enhanced keyframe; replace it once mean optical flow from "
+                        "the keyframe's original reaches the threshold",
+            "motion_threshold_fraction_of_width": arguments.keyframe_motion_threshold,
+            "optical_flow": "OpenCV DIS, medium preset, grayscale frames 256 px wide",
+            "flow_width": FLOW_WIDTH,
+            "minimum_keyframe_standard_deviation": MIN_KEYFRAME_STANDARD_DEVIATION,
+            "count": keyframes.count,
         },
         "input_video": input_video,
         "output_encoding": X264,
