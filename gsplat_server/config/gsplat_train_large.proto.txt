@@ -23,6 +23,9 @@ reset_every: 6000
 strategy: STRATEGY_MCMC
 # MCMC only: Gaussian count to converge to. Ignored by STRATEGY_DEFAULT.
 cap_max: 30000000
+# Relocate Gaussians at or below this opacity during refinement.
+min_opacity: 0.005
+mcmc_prune_keep_cap_max: true
 
 # Spherical-harmonic degree for view-dependent colour.
 sh_degree: 0
@@ -32,11 +35,13 @@ ssim_lambda: 0.5
 # Packed rasterization: less GPU memory, slightly slower.
 packed: false
 
-# Gaussian learning rates. These match simple_trainer's defaults.
+# Gaussian learning rates.
 # Positions are scaled by the scene size internally, so keep means_lr small.
 means_lr: 0.00016
 scales_lr: 0.005
-opacities_lr: 0.002
+# 0.001 keeps MCMC relocation near 75k Gaussians per refinement; 0.005 with
+# min_opacity 0.01 relocated ~11M and scored 1.9 dB PSNR lower.
+opacities_lr: 0.001
 quats_lr: 0.001
 
 # Generate masks before training when none are supplied.

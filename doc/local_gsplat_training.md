@@ -77,6 +77,10 @@ Pass the script in place of the `bash -lc '...'` block. If the final PLY is
 longer horizontal axis into `ply/split/point_cloud_<step>_NN.ply`, each under
 both limits, for browser viewers.
 
+After training, `<result_dir>/evaluation.txt` contains the evaluation summary
+lines (`PSNR: 21.118, SSIM: 0.6758, LPIPS: 0.444 ...`); the full log is
+`<result_dir>.log`.
+
 The final model and PLY files are written under
 `<workspace>/gsplat_output/`. `--shm-size=8g` is required for the data-loader
 workers; a smaller allocation can cause a bus error.
