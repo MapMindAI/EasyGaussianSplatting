@@ -92,6 +92,9 @@ python3 mapping/train_gsplat_with_masks.py default \
   "${TRAINER_FLAGS[@]}" \
   2>&1 | tee "${RESULT_DIR}.log"
 
+sed -n '/^PSNR:/p' "${RESULT_DIR}.log" > "${RESULT_DIR}/evaluation.txt"
+echo "Evaluation summary: ${RESULT_DIR}/evaluation.txt"
+
 FINAL_PLY=$(ls -v "${RESULT_DIR}"/ply/point_cloud_*.ply 2>/dev/null | tail -n 1)
 if [ -n "${FINAL_PLY}" ]; then
   python3 -m mapping.backend.split_ply "${FINAL_PLY}" "${RESULT_DIR}/ply/split"
