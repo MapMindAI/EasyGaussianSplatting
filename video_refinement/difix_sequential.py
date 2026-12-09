@@ -189,7 +189,7 @@ def library_versions() -> dict:
     import transformers
 
     difix_commit = subprocess.run(
-        ["git", "-C", str(DIFIX_SOURCE.parent), "rev-parse", "HEAD"],
+        ["git", "-c", f"safe.directory={DIFIX_SOURCE.parent}", "-C", str(DIFIX_SOURCE.parent), "rev-parse", "HEAD"],
         capture_output=True, text=True).stdout.strip()
     return {
         "python": platform.python_version(),
@@ -250,6 +250,8 @@ def main() -> None:
         return output
 
     frames = read_frames(arguments.input, width, height)
+    # reset_peak_memory_stats needs an existing context: it does not initialize CUDA itself.
+    torch.cuda.init()
     torch.cuda.reset_peak_memory_stats(arguments.device)
     run_start = time.perf_counter()
 
