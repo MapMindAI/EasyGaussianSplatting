@@ -2,11 +2,14 @@ import types
 
 import numpy as np
 
+from mapping.backend import world_frame
 from mapping.backend.world_frame import (
+    MAX_LOG_SCALE,
     _rotation_quaternion,
     capture_scene_transform,
     depth_supervision_in_normalized_frame,
     export_in_colmap_frame,
+    representable,
     restore_colmap_coordinates,
 )
 
@@ -59,6 +62,9 @@ class _FakeTensor:
 
     def new_tensor(self, array):
         return _FakeTensor(array)
+
+    def __getitem__(self, index):
+        return _FakeTensor(self.array[index])
 
 
 def test_restores_similarity_normalized_parameters():
@@ -146,6 +152,45 @@ def test_captured_transform_is_undone_on_export():
     )
 
     assert np.allclose(exported["means"].array, points, atol=1e-4)
+
+
+def test_representable_rejects_non_finite_values_and_scales_past_half_float():
+    count = 5
+    means = np.zeros((count, 3))
+    scales = np.zeros((count, 3))
+    quats = np.tile([1.0, 0.0, 0.0, 0.0], (count, 1))
+    opacities = np.zeros(count)
+    scales[1, 2] = MAX_LOG_SCALE + 0.01
+    scales[2, 0] = MAX_LOG_SCALE
+    means[3, 0] = np.nan
+    opacities[4] = np.inf
+
+    keep = representable(means, scales, quats, opacities)
+
+    assert keep.tolist() == [True, False, True, False, False]
+    assert np.isfinite(np.float16(np.exp(MAX_LOG_SCALE)))
+
+
+def test_export_drops_unrepresentable_gaussians(monkeypatch):
+    monkeypatch.setattr(world_frame, "_scene_transform", None)
+    exported = {}
+    exporter = types.SimpleNamespace(export_splats=lambda **kwargs: exported.update(kwargs))
+    export_in_colmap_frame(exporter)
+
+    count = 4
+    scales = np.zeros((count, 3))
+    scales[1, 1] = 12.0
+    exporter.export_splats(
+        means=_FakeTensor(np.arange(count * 3.0).reshape(count, 3)),
+        scales=_FakeTensor(scales),
+        quats=_FakeTensor(np.tile([1.0, 0.0, 0.0, 0.0], (count, 1))),
+        opacities=_FakeTensor(np.arange(count, dtype=float)),
+        sh0=_FakeTensor(np.zeros((count, 1, 3))),
+        shN=_FakeTensor(np.zeros((count, 0, 3))),
+    )
+
+    assert exported["opacities"].array.tolist() == [0.0, 2.0, 3.0]
+    assert all(len(exported[key].array) == 3 for key in ("means", "scales", "quats", "sh0", "shN"))
 
 
 def test_depths_reach_the_frame_the_renderer_measures_in():

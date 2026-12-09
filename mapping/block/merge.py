@@ -21,7 +21,7 @@ import numpy as np
 from scipy import spatial
 
 from mapping.block.stitching import OverlapStitching
-from mapping.backend.world_frame import GSPLAT_EXAMPLES_DIR, restore_colmap_coordinates
+from mapping.backend.world_frame import GSPLAT_EXAMPLES_DIR, drop_unrepresentable, restore_colmap_coordinates
 
 # Each block's training run, inside its workspace, as gsplat_train_blocks.sh names it.
 RUN_NAME = "gsplat_output"
@@ -81,10 +81,11 @@ def transformed(splats, transform):
 
 
 def export_ply(path, splats, transform):
-    """Write `splats` from gsplat's normalized frame `transform` as a PLY in the COLMAP frame."""
+    """Write `splats` from gsplat's normalized frame `transform` as a PLY in the
+    COLMAP frame, less the Gaussians `drop_unrepresentable` drops."""
     from gsplat import export_splats
 
-    export_splats(**transformed(splats, transform), format="ply", save_to=path)
+    export_splats(**drop_unrepresentable(transformed(splats, transform)), format="ply", save_to=path)
 
 
 def masked(splats, mask):

@@ -149,7 +149,10 @@ gsplat_server/client.py data/pano_mapping --server gsplat-host:50051 \
 The downloaded point cloud is in the uploaded `sparse/` frame: gsplat
 normalizes world space for training (rotate, recenter, rescale), and the server
 reverses that similarity on export. So a point cloud overlays the COLMAP model
-it was trained from, and `local_to_world.json` still takes it to UTM.
+it was trained from, and `local_to_world.json` still takes it to UTM. Export
+also drops any Gaussian with a non-finite value or an axis wider than the
+largest half float (65504), which half-float viewers such as the Unity plugin
+reject.
 
 Pass `--parameters` with another text-format JobParameters file for a custom
 run. It is layered over the shipped defaults, so it only names what it changes:
