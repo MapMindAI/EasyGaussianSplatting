@@ -1,0 +1,188 @@
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from gsplat_server.parameters import load_default_parameters, load_parameters, parameters_to_complete_text
+from gsplat_server.proto import gsplat_pb2
+from mapping.backend.error_aware_mcmc import (
+    DEPTH_GROUPS,
+    UNOBSERVED_GROUP,
+    ScoringViews,
+    depth_groups,
+    error_aware_mcmc_active,
+    observation_groups,
+    validate_error_aware_configuration,
+    validate_error_aware_mcmc,
+)
+
+
+def enabled_parameters():
+    parameters = load_default_parameters()
+    parameters.mcmc_error_enabled = True
+    return parameters
+
+
+def test_error_aware_mcmc_is_off_by_default():
+    parameters = load_default_parameters()
+    validate_error_aware_mcmc(parameters)
+    assert not error_aware_mcmc_active(parameters)
+    assert parameters.random_seed == 42
+
+
+def test_zero_mix_bypasses_error_aware_mcmc():
+    parameters = enabled_parameters()
+    parameters.mcmc_error_mix = 0
+    validate_error_aware_mcmc(parameters)
+    assert not error_aware_mcmc_active(parameters)
+
+
+def test_error_aware_settings_survive_parameter_loading(tmp_path):
+    parameters = enabled_parameters()
+    parameters.mcmc_error_relocate = False
+    parameters.mcmc_error_mix = 0.25
+    path = tmp_path / "parameters.proto.txt"
+    path.write_text(parameters_to_complete_text(parameters))
+    loaded = load_parameters(path)
+    assert error_aware_mcmc_active(loaded)
+    assert not loaded.mcmc_error_relocate and loaded.mcmc_error_add
+    assert loaded.mcmc_error_mix == pytest.approx(0.25)
+    assert (loaded.mcmc_error_warmup_iter, loaded.mcmc_error_scoring_views,
+            loaded.mcmc_error_scoring_resolution) == (5000, 4, 768)
+    assert loaded.mcmc_error_coverage_tau == pytest.approx(8)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("strategy", gsplat_pb2.STRATEGY_DEFAULT),
+    ("mcmc_error_mix", -0.1), ("mcmc_error_mix", 1.1), ("mcmc_error_mix", float("nan")),
+    ("mcmc_error_coverage_tau", 0), ("mcmc_error_warmup_iter", -1),
+    ("mcmc_error_scoring_views", 0), ("mcmc_error_scoring_resolution", 0),
+    ("mcmc_prune_every", 1000),
+])
+def test_invalid_error_aware_parameters_are_rejected(field, value):
+    parameters = enabled_parameters()
+    setattr(parameters, field, value)
+    with pytest.raises(ValueError):
+        validate_error_aware_mcmc(parameters)
+
+
+def test_error_aware_mcmc_needs_relocation_or_addition():
+    parameters = enabled_parameters()
+    parameters.mcmc_error_relocate = parameters.mcmc_error_add = False
+    with pytest.raises(ValueError, match="mcmc_error_relocate"):
+        validate_error_aware_mcmc(parameters)
+
+
+@pytest.mark.parametrize("change", [
+    {"patch_size": 256}, {"camera_model": "fisheye"}, {"with_ut": True},
+    {"random_bkgd": True}, {"post_processing": "bilateral_grid"},
+])
+def test_unsupported_training_modes_are_rejected(change):
+    configuration = SimpleNamespace(**{
+        "patch_size": None, "with_eval3d": False, "with_ut": False, "camera_model": "pinhole",
+        "random_bkgd": False, "post_processing": None, **change,
+    })
+    with pytest.raises(ValueError):
+        validate_error_aware_configuration(configuration, 1)
+
+
+def test_depth_groups_split_by_tertile_and_keep_unobserved_apart():
+    labels = depth_groups([1, 2, 3, 4, 5, 6, np.nan])
+    assert labels.tolist() == ["close", "close", "medium", "medium", "far", "far", UNOBSERVED_GROUP]
+
+
+def make_parser(tmp_path, depths):
+    # Camera i looks down +z from the origin at a point at depth depths[i].
+    points = np.array([[0, 0, depth] for depth in depths], dtype=np.float64)
+    return SimpleNamespace(
+        data_dir=str(tmp_path), image_names=[f"front/{index:03d}.jpg" for index in range(len(depths))],
+        camtoworlds=np.stack([np.eye(4)] * len(depths)), points=points,
+        point_indices={f"front/{index:03d}.jpg": np.array([index]) for index in range(len(depths))},
+    )
+
+
+def test_observation_groups_come_from_sfm_depth(tmp_path):
+    parser = make_parser(tmp_path, [9, 1, 5])
+    assert observation_groups(parser).tolist() == ["far", "close", "medium"]
+
+
+def test_observation_group_manifest_overrides_geometry(tmp_path):
+    parser = make_parser(tmp_path, [9, 1, 5])
+    (tmp_path / "observation_groups.txt").write_text("front/000.jpg flight_a\nfront/002.jpg flight_b\n")
+    assert observation_groups(parser).tolist() == ["flight_a", "unlisted", "flight_b"]
+
+
+def test_uniform_scoring_views_rotate_through_every_item_before_repeating():
+    views = ScoringViews(np.array(["close"] * 10, dtype=object), 4, balanced=False, seed=0)
+    first = views.next() + views.next()
+    assert len(set(first)) == 8
+    again = ScoringViews(np.array(["close"] * 10, dtype=object), 4, balanced=False, seed=0)
+    assert again.next() + again.next() == first
+    assert ScoringViews(np.array(["close"] * 3, dtype=object), 4, False, 0).count == 3
+
+
+def test_balanced_scoring_views_draw_from_each_group():
+    groups = np.array(list(DEPTH_GROUPS) * 2 + ["far"] * 20, dtype=object)
+    views = ScoringViews(groups, 3, balanced=True, seed=1)
+    for _ in range(4):
+        assert sorted(groups[views.next()]) == sorted(DEPTH_GROUPS)
+
+
+def test_equal_contributor_attribution_ignores_masks_and_footprint():
+    torch = pytest.importorskip("torch")
+    from mapping.backend.error_aware_mcmc import accumulate_errors
+
+    # Gaussian 0 covers pixels 0-3 alone, Gaussian 1 covers pixel 4 alone,
+    # Gaussians 2 and 3 share pixel 5, and Gaussian 4 only a masked pixel 6.
+    gaussian_ids = torch.tensor([0, 0, 0, 0, 1, 2, 3, 4])
+    pixel_ids = torch.tensor([0, 1, 2, 3, 4, 5, 5, 6])
+    pixel_error = torch.tensor([0.5, 0.5, 0.5, 0.5, 0.5, 0.8, 0.8, 1.0])
+    valid = torch.tensor([True] * 6 + [False])
+    error_sum, coverage_sum = torch.zeros(6), torch.zeros(6)
+    accumulate_errors(error_sum, coverage_sum, gaussian_ids, pixel_ids, pixel_error, valid)
+    torch.testing.assert_close(coverage_sum, torch.tensor([4, 1, 0.5, 0.5, 0, 0]))
+    mean_error = error_sum / coverage_sum.clamp_min(1e-8)
+    torch.testing.assert_close(mean_error[:4], torch.tensor([0.5, 0.5, 0.8, 0.8]))
+    assert error_sum[4] == error_sum[5] == 0
+
+
+def test_error_scores_normalize_by_p95_and_weigh_reliability():
+    torch = pytest.importorskip("torch")
+    from mapping.backend.error_aware_mcmc import error_scores
+
+    coverage = torch.tensor([100.0, 100.0, 100.0, 1.0, 0.0])
+    mean_error = torch.tensor([0.1, 0.2, 0.4, 0.4, 0.0])
+    score, statistics = error_scores(mean_error * coverage, coverage.clone(), tau=8)
+    assert statistics["observed"] == 4
+    assert score[4] == 0
+    assert score[2] == pytest.approx(100 / 108, rel=1e-4)
+    assert 0 < score[0] < score[1] < score[2]
+    # Same error, far less coverage: the reliability factor keeps it low.
+    assert score[3] < score[2] / 5
+
+
+@pytest.mark.parametrize("coverage,error,reason", [
+    ([0.0, 0.0], [0.0, 0.0], "coverage tau"),
+    ([10.0, 10.0], [0.0, 0.0], "zero"),
+])
+def test_unsupported_error_scores_fall_back(coverage, error, reason):
+    torch = pytest.importorskip("torch")
+    from mapping.backend.error_aware_mcmc import error_scores
+
+    coverage = torch.tensor(coverage)
+    score, statistics = error_scores(torch.tensor(error) * coverage, coverage, tau=8)
+    assert score is None and reason in statistics["fallback"]
+
+
+def test_target_weights_mix_opacity_and_error_distributions():
+    torch = pytest.importorskip("torch")
+    from mapping.backend.error_aware_mcmc import target_weights
+
+    opacity = torch.tensor([0.5, 0.5, 0.2, 0.8])
+    score = torch.tensor([0.0, 1.0, 0.5, 0.0])
+    weights = target_weights(opacity, score, 0.5)
+    assert weights.sum().item() == pytest.approx(1)
+    torch.testing.assert_close(target_weights(opacity, score, 0.0), opacity / opacity.sum())
+    assert weights[1] > weights[0] and weights[2] > (opacity / opacity.sum())[2]
+    # Without a scored candidate the opacity distribution is used as is.
+    assert target_weights(opacity, torch.zeros(4), 0.5) is opacity

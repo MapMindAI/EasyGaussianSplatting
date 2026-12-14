@@ -356,6 +356,10 @@ An optional third argument names the workspace when it is neither the runs
 folder nor its parent, such as for the merged model of
 `scripts/gsplat_train_blocks.sh`.
 
+`mapping/benchmark/error_aware_mcmc_sweep.sh` runs the error-aware MCMC
+experiments and writes a report by observation distance, face, and flight; see
+[error-aware MCMC](error_aware_mcmc.md#benchmark).
+
 The [historical sweep configurations](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Parameter-Sweep)
 are documented in the wiki. To sweep on a remote GPU instead,
 `mapping/benchmark/gsplat_server_sweep.py` submits the same files to a training

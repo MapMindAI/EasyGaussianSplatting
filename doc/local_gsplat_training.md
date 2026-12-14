@@ -185,6 +185,11 @@ pinhole rasterization; `with_ut` and `with_eval3d` are unsupported. Final model
 size does not establish peak training memory.
 PPISP phases that freeze Gaussians skip pruning callbacks.
 
+## Error-aware MCMC
+
+`mcmc_error_enabled: true` draws MCMC's relocation and addition targets partly
+by rendering error; see [error-aware MCMC](error_aware_mcmc.md).
+
 ## Image and supervision settings
 
 A `data_factor` above 1 trains on `<workspace>/images_<data_factor>/`, which

@@ -27,10 +27,13 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   └── config/                   # Shipped JobParameters defaults.
 ├── mapping/
 │   ├── benchmark/                # Parameter sweeps and their Markdown report.
+│   │   ├── error_aware_mcmc_sweep.sh # Error-aware MCMC experiments, evaluation, and report.
 │   │   ├── evaluate_sweep.sh     # Each run's checkpoint in a sweep or workspace evaluated with another test_every.
 │   │   ├── grid_sweep.sh         # gsplat_train.sh once per combination of field values.
 │   │   ├── sweep_common.sh       # Run step of the gsplat_train.sh sweeps.
 │   │   ├── summarize_gsplat_sweep_test.py # Report sections and PLY geometry.
+│   │   ├── summarize_error_aware_mcmc.py # Sweep report by observation distance, face, and flight.
+│   │   ├── summarize_error_aware_mcmc_test.py # Labels, held-out views, and report rows.
 │   ├── triton/                   # Everything served by Triton.
 │   │   ├── clients.py      # SuperPoint/LightGlue/SALAD/DA3 clients.
 │   │   ├── onnx_models.py        # SuperPoint/LightGlue/SALAD in-process when no Triton URL is given.
@@ -72,6 +75,9 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── pruning.py            # Training masks and scheduled MCMC significance pruning.
 │   │   ├── pruning_test.py       # Pruning settings, masks, and retained rows.
 │   │   ├── pruning_gpu_test.py   # CUDA scoring, subdivision, and optimizer/scene state.
+│   │   ├── error_aware_mcmc.py   # MCMC targets drawn partly by rendering error (doc/error_aware_mcmc.md).
+│   │   ├── error_aware_mcmc_test.py # Settings, groups, view rotation, attribution, scores, and mixing.
+│   │   ├── error_aware_mcmc_gpu_test.py # Synthetic-scene scores, upstream parity, and a training smoke run.
 │   │   ├── regularization.py     # Stop regularization after refinement; anisotropy penalty.
 │   │   ├── regularization_test.py # The step gate on both terms, and the anisotropy penalty.
 │   │   ├── split_ply.py          # Bisect a splat PLY into parts under 2 GiB and 15M Gaussians.
