@@ -5,16 +5,16 @@
 #
 # Phases, run in this order:
 #   smoke   E0 and E4 for 6000 iterations, into <workspace>/error_aware_mcmc_smoke
-#   matrix  E0-E5 below, into <workspace>/error_aware_mcmc
-#   seeds   E0 and E4 again at random_seed 43 and 44, beside the matrix runs
+#   seeds   E0 and E4 at random_seed 42, 43, and 44, into <workspace>/error_aware_mcmc
+#   matrix  E0-E5 below, beside the seed runs; E0 and E4 are already done
 # The base is gsplat_train_large.proto.txt with the Wuxi grid sweep's best
 # learning rates; field=value arguments replace any value, for every run, and
 # arguments from the first --flag on go to every run's trainer.
 #
-# Example: error_aware_mcmc_sweep.sh /data/wuxi_chongansi_complete matrix --cache_images_gpu
+# Example: error_aware_mcmc_sweep.sh /data/wuxi_chongansi_complete seeds --cache_images_gpu
 set -euo pipefail
 
-USAGE="Usage: $0 <workspace> <smoke|matrix|seeds> [parameters.proto.txt] [field=value...] [trainer flags...]"
+USAGE="Usage: $0 <workspace> <smoke|seeds|matrix> [parameters.proto.txt] [field=value...] [trainer flags...]"
 WORKSPACE_ARGUMENT=${1:?${USAGE}}
 PHASE=${2:?${USAGE}}
 source "$(dirname "${BASH_SOURCE[0]}")/sweep_common.sh"
@@ -48,7 +48,7 @@ PHASE_OVERRIDES=()
 case "${PHASE}" in
   smoke)
     SWEEP_NAME=error_aware_mcmc_smoke
-    PHASE_OVERRIDES=(iterations=6000 refine_stop_iter=5000 mcmc_error_warmup_iter=1000)
+    PHASE_OVERRIDES=(iterations=6000 refine_stop_iter=5000)
     RUNS=("E0_baseline|${OFF}" "E4_both_mix_0.5|$(on true true 0.5)")
     ;;
   matrix)
@@ -62,7 +62,7 @@ case "${PHASE}" in
     )
     ;;
   seeds)
-    RUNS=()
+    RUNS=("E0_baseline|${OFF}" "E4_both_mix_0.5|$(on true true 0.5)")
     for seed in 43 44; do
       RUNS+=("E0_baseline_seed${seed}|${OFF} random_seed=${seed}"
              "E4_both_mix_0.5_seed${seed}|$(on true true 0.5) random_seed=${seed}")

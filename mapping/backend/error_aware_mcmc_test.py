@@ -50,7 +50,7 @@ def test_error_aware_settings_survive_parameter_loading(tmp_path):
     assert not loaded.mcmc_error_relocate and loaded.mcmc_error_add
     assert loaded.mcmc_error_mix == pytest.approx(0.25)
     assert (loaded.mcmc_error_warmup_iter, loaded.mcmc_error_scoring_views,
-            loaded.mcmc_error_scoring_resolution) == (5000, 4, 768)
+            loaded.mcmc_error_scoring_resolution) == (1000, 4, 768)
     assert loaded.mcmc_error_coverage_tau == pytest.approx(8)
 
 

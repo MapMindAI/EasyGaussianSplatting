@@ -16,13 +16,17 @@ strategy: STRATEGY_MCMC
 mcmc_error_enabled: true
 mcmc_error_relocate: true          # error-aware relocation targets
 mcmc_error_add: true               # error-aware addition parents
-mcmc_error_warmup_iter: 5000       # plain MCMC before this
+mcmc_error_warmup_iter: 1000       # plain MCMC before this
 mcmc_error_scoring_views: 4
 mcmc_error_scoring_resolution: 768 # longest side, pixels
 mcmc_error_mix: 0.5                # rho
 mcmc_error_coverage_tau: 8
 mcmc_error_balanced_views: false
 ```
+
+A model initialized near `cap_max`, as from depth points, reaches the cap
+within a few refinements; the 6,000-iteration smoke run reached it at step
+1,400. The warmup must end before then for additions to be error-aware.
 
 With `mcmc_error_enabled: false` or `mcmc_error_mix: 0` nothing is attached
 and MCMC runs as upstream, random draws included. `random_seed` (default 42,
@@ -138,8 +142,8 @@ writes `report.md`. Run the phases in order on the GPU host:
 ```bash
 W=/path/to/wuxi_chongansi_complete
 mapping/benchmark/error_aware_mcmc_sweep.sh $W smoke  --cache_images_gpu
-mapping/benchmark/error_aware_mcmc_sweep.sh $W matrix --cache_images_gpu
 mapping/benchmark/error_aware_mcmc_sweep.sh $W seeds  --cache_images_gpu
+mapping/benchmark/error_aware_mcmc_sweep.sh $W matrix --cache_images_gpu
 ```
 
 | Run | Relocation | Addition | Mix |
@@ -152,8 +156,9 @@ mapping/benchmark/error_aware_mcmc_sweep.sh $W seeds  --cache_images_gpu
 | `E5_both_mix_0.75` | error-aware | error-aware | 0.75 |
 
 `smoke` runs E0 and E4 for 6,000 iterations at full scale, to catch failures
-and measure scoring cost before the 3.7 h runs. `seeds` repeats E0 and E4 at
-seeds 43 and 44. Add `field=value` arguments to change every run, such as
+and measure scoring cost before the 3.7 h runs. `seeds` runs E0 and E4 at
+seeds 42, 43, and 44, to check that E4's gain exceeds seed noise before the
+matrix; the matrix then skips its finished E0 and E4. Add `field=value` arguments to change every run, such as
 `cap_max=5000000` for a smaller-scene pass, or
 `mcmc_error_balanced_views=true` for the balanced ablation, which then needs
 another sweep directory. Regenerate the report alone with
