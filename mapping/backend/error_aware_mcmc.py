@@ -328,22 +328,28 @@ class ErrorAwareRefinement:
         return dataset.parser.image_names[dataset.indices[item]]
 
     def attach(self):
+        # A subclass rather than instance attributes: simple_trainer yaml-dumps the strategy's
+        # fields into cfg.yml, and bound methods there fail; the same name keeps cfg.yml's tag.
         strategy = self.strategy
-        original_step = strategy.step_post_backward
+        base = type(strategy)
         self.original_relocate = strategy._relocate_gs
         self.original_add = strategy._add_new_gs
+        refinement = self
 
-        def step_post_backward(params, optimizers, state, step, info, lr, scene=None):
-            self.step = step
+        def step_post_backward(strategy, params, optimizers, state, step, info, lr, scene=None):
+            refinement.step = step
             try:
-                original_step(params=params, optimizers=optimizers, state=state, step=step,
-                              info=info, lr=lr, scene=scene)
+                base.step_post_backward(strategy, params=params, optimizers=optimizers, state=state,
+                                        step=step, info=info, lr=lr, scene=scene)
             finally:
-                self.event = None
+                refinement.event = None
 
-        strategy.step_post_backward = step_post_backward
-        strategy._relocate_gs = self.relocate_gs
-        strategy._add_new_gs = self.add_new_gs
+        strategy.__class__ = type(base.__name__, (base,), {
+            "__module__": base.__module__, "__qualname__": base.__qualname__,
+            "step_post_backward": step_post_backward,
+            "_relocate_gs": lambda strategy, *args, **kwargs: refinement.relocate_gs(*args, **kwargs),
+            "_add_new_gs": lambda strategy, *args, **kwargs: refinement.add_new_gs(*args, **kwargs),
+        })
 
     def scoring_input(self, item):
         """(ground truth [H, W, 3] in [0, 1], camera-to-world [1, 4, 4], intrinsics [1, 3, 3],

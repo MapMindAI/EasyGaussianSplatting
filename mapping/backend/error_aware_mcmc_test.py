@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from types import SimpleNamespace
 
 import numpy as np
@@ -7,6 +8,7 @@ from gsplat_server.parameters import load_default_parameters, load_parameters, p
 from gsplat_server.proto import gsplat_pb2
 from mapping.backend.error_aware_mcmc import (
     DEPTH_GROUPS,
+    ErrorAwareRefinement,
     UNOBSERVED_GROUP,
     ScoringViews,
     depth_groups,
@@ -186,3 +188,38 @@ def test_target_weights_mix_opacity_and_error_distributions():
     assert weights[1] > weights[0] and weights[2] > (opacity / opacity.sum())[2]
     # Without a scored candidate the opacity distribution is used as is.
     assert target_weights(opacity, torch.zeros(4), 0.5) is opacity
+
+
+@dataclass
+class StandInStrategy:
+    cap_max: int = 10
+
+    def step_post_backward(self, params, optimizers, state, step, info, lr, scene=None):
+        self._relocate_gs(params)
+        self._add_new_gs(params)
+
+    def _relocate_gs(self, params):
+        return "upstream relocate"
+
+    def _add_new_gs(self, params):
+        return "upstream add"
+
+
+def test_attach_redirects_refinement_and_keeps_the_dumped_config():
+    yaml = pytest.importorskip("yaml")
+    strategy = StandInStrategy()
+    dumped = yaml.dump({"strategy": strategy})
+    refinement = ErrorAwareRefinement.__new__(ErrorAwareRefinement)
+    refinement.strategy = strategy
+    calls = []
+    refinement.relocate_gs = lambda params: calls.append(("relocate", refinement.step))
+    refinement.add_new_gs = lambda params: calls.append(("add", refinement.step))
+    refinement.attach()
+
+    assert isinstance(strategy, StandInStrategy)
+    # simple_trainer yaml-dumps the strategy into cfg.yml.
+    assert yaml.dump({"strategy": strategy}) == dumped
+    strategy.step_post_backward({}, {}, {}, 7, {}, 0.1)
+    assert calls == [("relocate", 7), ("add", 7)]
+    assert refinement.event is None
+    assert refinement.original_relocate({}) == "upstream relocate"
