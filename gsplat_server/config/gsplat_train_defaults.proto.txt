@@ -97,6 +97,11 @@ mcmc_prune_scoring_views: 32
 mcmc_prune_resolution: 256
 mcmc_prune_keep_cap_max: false
 
+# MCMC only: closest-observation-scale relocation prior (doc/observation_scale_mcmc.md).
+mcmc_observation_scale_enabled: false
+mcmc_observation_scale_strength: 0.5
+mcmc_observation_scale_candidate_groups: 8
+
 
 # Spherical-harmonic degree for view-dependent colour.
 sh_degree: 3

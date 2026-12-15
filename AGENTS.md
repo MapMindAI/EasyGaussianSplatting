@@ -28,6 +28,9 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 ├── mapping/
 │   ├── benchmark/                # Parameter sweeps and their Markdown report.
 │   │   ├── evaluate_sweep.sh     # Each run's checkpoint in a sweep or workspace evaluated with another test_every.
+│   │   ├── observation_scale_mcmc_benchmark.sh # Observation-scale MCMC tests, diagnostics, runs, and report.
+│   │   ├── summarize_observation_scale_mcmc.py # That report: views by distance, face, and flight.
+│   │   ├── summarize_observation_scale_mcmc_test.py # View groups, comparisons, and report rows.
 │   │   ├── grid_sweep.sh         # gsplat_train.sh once per combination of field values.
 │   │   ├── sweep_common.sh       # Run step of the gsplat_train.sh sweeps.
 │   │   ├── summarize_gsplat_sweep_test.py # Report sections and PLY geometry.
@@ -72,6 +75,10 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── pruning.py            # Training masks and scheduled MCMC significance pruning.
 │   │   ├── pruning_test.py       # Pruning settings, masks, and retained rows.
 │   │   ├── pruning_gpu_test.py   # CUDA scoring, subdivision, and optimizer/scene state.
+│   │   ├── observation_scale_mcmc.py # Closest-observation scale of each Gaussian (doc/observation_scale_mcmc.md).
+│   │   ├── observation_scale_mcmc_test.py # Projection, capture groups, scores, weights, and validation.
+│   │   ├── observation_scale_strategy.py # MCMC relocation weighted by that scale; the Runner hook.
+│   │   ├── observation_scale_mcmc_gpu_test.py # Upstream parity, inheritance, logging, and a short fit.
 │   │   ├── regularization.py     # Stop regularization after refinement; anisotropy penalty.
 │   │   ├── regularization_test.py # The step gate on both terms, and the anisotropy penalty.
 │   │   ├── split_ply.py          # Bisect a splat PLY into parts under 2 GiB and 15M Gaussians.

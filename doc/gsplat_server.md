@@ -176,6 +176,9 @@ Setting `mcmc_prune_every` deletes low-significance Gaussians and, unless
 for settings and supported modes. No shipped config prunes: with `cap_max` kept,
 pruning tied or lost to no pruning
 ([benchmark](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---MCMC-Significance-Pruning#keeping-cap_max)).
+`mcmc_observation_scale_enabled` draws MCMC relocation parents toward Gaussians
+seen from close range; it is experimental and off in every shipped config (see
+[observation-scale MCMC](observation_scale_mcmc.md)).
 Regenerate client/server protobuf bindings
 after updating the schema.
 

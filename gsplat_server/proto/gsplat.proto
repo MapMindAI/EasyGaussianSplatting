@@ -136,6 +136,14 @@ message JobParameters {
   int32 mcmc_prune_resolution = 46;
   // Leave cap_max unchanged after pruning so MCMC can regrow to it.
   bool mcmc_prune_keep_cap_max = 47;
+  // MCMC only: weight relocation parents by how closely a training camera saw
+  // their initial position (doc/observation_scale_mcmc.md). Off in every
+  // shipped config.
+  bool mcmc_observation_scale_enabled = 51;
+  // Relocation weight is opacity * (1 + strength * close_score), close_score in [0, 1].
+  float mcmc_observation_scale_strength = 52;
+  // Nearest capture positions searched for a camera that sees each Gaussian.
+  int32 mcmc_observation_scale_candidate_groups = 53;
 
   message Color {
     // Channel intensities in [0, 1].
