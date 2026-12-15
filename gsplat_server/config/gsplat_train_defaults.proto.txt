@@ -97,8 +97,8 @@ mcmc_prune_scoring_views: 32
 mcmc_prune_resolution: 256
 mcmc_prune_keep_cap_max: false
 
-# MCMC only: error-aware relocation and addition targets; off until a benchmark
-# justifies it (doc/error_aware_mcmc.md). Not combinable with pruning.
+# MCMC only: error-aware relocation and addition targets; off, as V1 scored
+# 0.45 dB below plain MCMC (doc/error_aware_mcmc.md). Not combinable with pruning.
 mcmc_error_enabled: false
 mcmc_error_relocate: true
 mcmc_error_add: true

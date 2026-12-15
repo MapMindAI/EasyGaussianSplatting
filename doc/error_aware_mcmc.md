@@ -4,10 +4,11 @@ MCMC relocates dead Gaussians and adds new ones by sampling parents in
 proportion to opacity. Error-aware MCMC (EA-MCMC) mixes in a distribution
 weighted by each Gaussian's rendering error, to move capacity toward
 under-reconstructed detail at the same `cap_max`. It is off in every shipped
-config until a benchmark justifies it.
+config.
 
-This is V1: RGB error only. Detail (gradient) and observation-scale terms
-follow only if V1 improves close views.
+This is V1: RGB error only. On the Wuxi capture it scored 0.45 dB below plain
+MCMC (see [Results](#results)), so the detail (gradient) and observation-scale
+terms are on hold.
 
 ## Settings
 
@@ -156,7 +157,7 @@ mapping/benchmark/error_aware_mcmc_sweep.sh $W matrix --cache_images_gpu
 | `E5_both_mix_0.75` | error-aware | error-aware | 0.75 |
 
 `smoke` runs E0 and E4 for 6,000 iterations at full scale, to catch failures
-and measure scoring cost before the 3.7 h runs. `seeds` runs E0 and E4 at
+and measure scoring cost before the 80k-iteration runs (1.8 h for E0, 2.4 h for E4). `seeds` runs E0 and E4 at
 seeds 42, 43, and 44, to check that E4's gain exceeds seed noise before the
 matrix; the matrix then skips its finished E0 and E4. Add `field=value` arguments to change every run, such as
 `cap_max=5000000` for a smaller-scene pass, or
@@ -179,11 +180,41 @@ The report does not cover:
 * comparison at equal training time;
 * high-detail crops.
 
-Results go to the wiki page "Benchmark - Error-Aware MCMC Densification".
-If V1 does not help close views, check the following before V2:
+## Results
 
-* observed fraction;
-* target lift;
-* unique parents and maximum repeats;
-* relocation counts;
-* the diagnostic images.
+Wuxi capture, 30M Gaussians, 108 held-out views. Discussion in
+[PR #93](https://github.com/MapMindAI/EasyGaussianSplatting/pull/93).
+
+**Smoke run (6,000 iterations, seed 42).** E4 scored 20.09 dB held-out PSNR
+against E0's 19.69 (+0.40), ahead on every distance group and face. The cap was
+reached at step 1,400 and relocation moved at most 2.6k Gaussians per event, so
+this measured the three error-aware addition events only.
+
+**80,000 iterations, seeds 42, 43, 44.**
+
+| Run | PSNR | SSIM | LPIPS | Training time | Render time |
+| --- | --- | --- | --- | --- | --- |
+| `E0_baseline` | 23.88 ± 0.05 | 0.836 | 0.214 | 5,873 s | 21.4 ms |
+| `E4_both_mix_0.5` | 23.44 ± 0.10 | 0.834 | 0.215 | 7,888 s | 24.3 ms |
+
+* E4 lost at every seed (−0.53, −0.36, −0.30 dB). Far views lost most
+  (−0.52 to −0.85 dB), then medium (−0.29 to −0.50) and close (−0.03 to −0.24).
+* It also lost about 0.48 dB on all 874 test-every-8 views, and its training L1
+  loss was higher from step 20k on. The Gaussians went to the wrong places;
+  E4 did not overfit.
+* Scoring took 2.5 s per event, about 15 min over 345 events, with no
+  fallbacks and 0.08–0.15 GiB added to peak memory. Training took 34 % longer,
+  over the 15 % target; E4 also renders 14 % slower.
+
+The likely cause is unproven by these runs:
+
+* Relocation dominates long runs. It peaks at 175k–260k Gaussians per event
+  near step 25k; E0 relocated 34.7M in total and E4 27.3M.
+* With mix 0.5, half of those draws follow a score from only 4 views, which
+  cover 14–49 % of the Gaussians. Each event therefore sends half its
+  relocations into the area those 4 views happen to show.
+
+Next: E1 (relocation only) and E2 (additions only) would test that cause; the
+mix variants E3 and E5 are not worth running. If additions alone help,
+averaging scores over many events, so they cover the whole scene, is the next
+V1 change.

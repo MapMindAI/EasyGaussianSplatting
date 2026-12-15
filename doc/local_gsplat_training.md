@@ -188,7 +188,8 @@ PPISP phases that freeze Gaussians skip pruning callbacks.
 ## Error-aware MCMC
 
 `mcmc_error_enabled: true` draws MCMC's relocation and addition targets partly
-by rendering error; see [error-aware MCMC](error_aware_mcmc.md).
+by rendering error. On the Wuxi capture it scored 0.45 dB below plain MCMC; see
+[error-aware MCMC](error_aware_mcmc.md#results).
 
 ## Image and supervision settings
 
