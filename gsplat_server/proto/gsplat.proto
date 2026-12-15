@@ -157,6 +157,9 @@ message JobParameters {
   bool mcmc_error_balanced_views = 59;
   // Seed of the trainer's random generators and the scoring-view order.
   int32 random_seed = 60;
+  // Factor applied to each Gaussian's accumulated error and coverage at every
+  // scored refinement, in [0, 1]; 0 keeps only the current views.
+  float mcmc_error_decay = 61;
 
   message Color {
     // Channel intensities in [0, 1].

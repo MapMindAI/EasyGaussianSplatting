@@ -52,12 +52,14 @@ def test_error_aware_settings_survive_parameter_loading(tmp_path):
     assert (loaded.mcmc_error_warmup_iter, loaded.mcmc_error_scoring_views,
             loaded.mcmc_error_scoring_resolution) == (1000, 4, 768)
     assert loaded.mcmc_error_coverage_tau == pytest.approx(8)
+    assert loaded.mcmc_error_decay == pytest.approx(0.9)
 
 
 @pytest.mark.parametrize("field,value", [
     ("strategy", gsplat_pb2.STRATEGY_DEFAULT),
     ("mcmc_error_mix", -0.1), ("mcmc_error_mix", 1.1), ("mcmc_error_mix", float("nan")),
     ("mcmc_error_coverage_tau", 0), ("mcmc_error_warmup_iter", -1),
+    ("mcmc_error_decay", -0.1), ("mcmc_error_decay", 1.5),
     ("mcmc_error_scoring_views", 0), ("mcmc_error_scoring_resolution", 0),
     ("mcmc_prune_every", 1000),
 ])
@@ -130,21 +132,22 @@ def test_balanced_scoring_views_draw_from_each_group():
         assert sorted(groups[views.next()]) == sorted(DEPTH_GROUPS)
 
 
-def test_equal_contributor_attribution_ignores_masks_and_footprint():
+def test_attribution_follows_normalized_compositing_weights_and_skips_masks():
     torch = pytest.importorskip("torch")
     from mapping.backend.error_aware_mcmc import accumulate_errors
 
-    # Gaussian 0 covers pixels 0-3 alone, Gaussian 1 covers pixel 4 alone,
-    # Gaussians 2 and 3 share pixel 5, and Gaussian 4 only a masked pixel 6.
+    # Gaussian 0 covers pixels 0-3 alone, faintly; Gaussian 1 covers pixel 4 alone;
+    # Gaussians 2 and 3 share pixel 5 at 0.9 and 0.1; Gaussian 4 only a masked pixel 6.
     gaussian_ids = torch.tensor([0, 0, 0, 0, 1, 2, 3, 4])
     pixel_ids = torch.tensor([0, 1, 2, 3, 4, 5, 5, 6])
+    weights = torch.tensor([0.2, 0.2, 0.2, 0.2, 0.6, 0.9, 0.1, 1.0])
     pixel_error = torch.tensor([0.5, 0.5, 0.5, 0.5, 0.5, 0.8, 0.8, 1.0])
     valid = torch.tensor([True] * 6 + [False])
     error_sum, coverage_sum = torch.zeros(6), torch.zeros(6)
-    accumulate_errors(error_sum, coverage_sum, gaussian_ids, pixel_ids, pixel_error, valid)
-    torch.testing.assert_close(coverage_sum, torch.tensor([4, 1, 0.5, 0.5, 0, 0]))
-    mean_error = error_sum / coverage_sum.clamp_min(1e-8)
-    torch.testing.assert_close(mean_error[:4], torch.tensor([0.5, 0.5, 0.8, 0.8]))
+    seen = accumulate_errors(error_sum, coverage_sum, gaussian_ids, pixel_ids, weights, pixel_error, valid)
+    assert 4 not in seen.tolist()
+    torch.testing.assert_close(coverage_sum, torch.tensor([4, 1, 0.9, 0.1, 0, 0]))
+    torch.testing.assert_close(error_sum[:4], torch.tensor([2.0, 0.5, 0.72, 0.08]))
     assert error_sum[4] == error_sum[5] == 0
 
 
@@ -154,13 +157,19 @@ def test_error_scores_normalize_by_p95_and_weigh_reliability():
 
     coverage = torch.tensor([100.0, 100.0, 100.0, 1.0, 0.0])
     mean_error = torch.tensor([0.1, 0.2, 0.4, 0.4, 0.0])
-    score, statistics = error_scores(mean_error * coverage, coverage.clone(), tau=8)
+    error_sum = mean_error * coverage
+    score, statistics = error_scores(error_sum, coverage, tau=8)
+    torch.testing.assert_close(error_sum, mean_error * coverage)
     assert statistics["observed"] == 4
-    assert score[4] == 0
-    assert score[2] == pytest.approx(100 / 108, rel=1e-4)
-    assert 0 < score[0] < score[1] < score[2]
-    # Same error, far less coverage: the reliability factor keeps it low.
-    assert score[3] < score[2] / 5
+    # P95 of the supported errors [0.1, 0.2, 0.4] is 0.38; their clamped ratios average the prior.
+    prior = (0.1 / 0.38 + 0.2 / 0.38 + 1) / 3
+    assert statistics["prior_score"] == pytest.approx(prior, rel=1e-4)
+    # An unseen Gaussian scores the prior.
+    assert score[4] == pytest.approx(prior, rel=1e-4)
+    assert score[2] == pytest.approx(100 / 108 + 8 / 108 * prior, rel=1e-4)
+    assert score[0] < score[1] < score[2]
+    # Same error, far less coverage: the score stays near the prior.
+    assert score[3] == pytest.approx(1 / 9 + 8 / 9 * prior, rel=1e-4)
 
 
 @pytest.mark.parametrize("coverage,error,reason", [
@@ -223,3 +232,13 @@ def test_attach_redirects_refinement_and_keeps_the_dumped_config():
     assert calls == [("relocate", 7), ("add", 7)]
     assert refinement.event is None
     assert refinement.original_relocate({}) == "upstream relocate"
+
+
+def test_forgetting_clears_changed_rows_and_extends_to_added_ones():
+    torch = pytest.importorskip("torch")
+    refinement = ErrorAwareRefinement.__new__(ErrorAwareRefinement)
+    refinement.error_sum = torch.tensor([1.0, 2.0, 3.0])
+    refinement.coverage_sum = torch.tensor([4.0, 5.0, 6.0])
+    refinement.forget(torch.tensor([1]), count=5)
+    torch.testing.assert_close(refinement.error_sum, torch.tensor([1.0, 0, 3, 0, 0]))
+    torch.testing.assert_close(refinement.coverage_sum, torch.tensor([4.0, 0, 6, 0, 0]))

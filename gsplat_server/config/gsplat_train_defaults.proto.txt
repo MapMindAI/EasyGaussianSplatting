@@ -110,6 +110,7 @@ mcmc_error_scoring_resolution: 768
 mcmc_error_mix: 0.5
 mcmc_error_coverage_tau: 8
 mcmc_error_balanced_views: false
+mcmc_error_decay: 0.9
 
 # simple_trainer's own seed.
 random_seed: 42

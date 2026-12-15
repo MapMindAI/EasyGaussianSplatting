@@ -1,9 +1,10 @@
 """Error-aware MCMC: relocation and addition targets drawn partly by rendering error.
 
 See doc/error_aware_mcmc.md. Each refinement after the warm-up renders a few
-training views, spreads each valid pixel's RGB error equally over the Gaussians
-it enumerates, and mixes the resulting per-Gaussian score into MCMC's opacity
-distribution. The scores are discarded after the event.
+training views and spreads each valid pixel's RGB error over its contributors
+by alpha-compositing weight, into per-Gaussian sums that decay across events.
+The resulting score, shrunk toward the scene's mean where coverage is thin, is
+mixed into MCMC's opacity distribution.
 """
 
 import json
@@ -17,8 +18,8 @@ from gsplat_server.proto import gsplat_pb2
 from mapping.backend.pruning import contributors, projection_rasterizer, validate_pruning_configuration
 
 EPSILON = 1e-8
-# Each region's index lists stay near 200 MB; denser regions are subdivided.
-MAXIMUM_REGION_HITS = 8_000_000
+# Each region's index lists and compositing weights stay near 250 MB; denser regions are subdivided.
+MAXIMUM_REGION_HITS = 4_000_000
 # torch.quantile rejects inputs above 2**24 elements.
 MAXIMUM_QUANTILE_SAMPLES = 1_000_000
 DIAGNOSTIC_INTERVAL = 10_000
@@ -43,6 +44,8 @@ def validate_error_aware_mcmc(parameters):
         raise ValueError("mcmc_error_mix must be between 0 and 1")
     if not parameters.mcmc_error_coverage_tau > 0:
         raise ValueError("mcmc_error_coverage_tau must be positive")
+    if not 0 <= parameters.mcmc_error_decay <= 1:
+        raise ValueError("mcmc_error_decay must be between 0 and 1")
     if not (parameters.mcmc_error_relocate or parameters.mcmc_error_add):
         raise ValueError("error-aware MCMC needs mcmc_error_relocate or mcmc_error_add")
     if parameters.mcmc_error_warmup_iter < 0:
@@ -136,19 +139,20 @@ class ScoringViews:
         return items
 
 
-def accumulate_errors(error_sum, coverage_sum, gaussian_ids, pixel_ids, pixel_error, pixel_valid):
-    """Spread each valid pixel's error equally over its enumerated contributors.
+def accumulate_errors(error_sum, coverage_sum, gaussian_ids, pixel_ids, weights, pixel_error, pixel_valid):
+    """Spread each valid pixel's error over its contributors by their compositing weights,
+    normalized to sum to 1 per pixel.
 
     `pixel_ids` must hold every contributor of the pixels it names, so each
-    pixel's count K is complete; weights are 1 / K. Returns the contributors of valid pixels.
+    pixel's total is complete. Returns the contributors of valid pixels.
     """
     import torch
 
-    keep = pixel_valid[pixel_ids]
-    gaussian_ids, pixel_ids = gaussian_ids[keep], pixel_ids[keep]
+    keep = pixel_valid[pixel_ids] & (weights > 0)
+    gaussian_ids, pixel_ids, weights = gaussian_ids[keep], pixel_ids[keep], weights[keep]
     if len(pixel_ids):
-        contributor_counts = torch.bincount(pixel_ids, minlength=pixel_valid.numel())
-        weights = 1.0 / contributor_counts[pixel_ids].float()
+        totals = torch.zeros(pixel_valid.numel(), device=weights.device).index_add_(0, pixel_ids, weights)
+        weights = weights / totals[pixel_ids]
         error_sum.index_add_(0, gaussian_ids, weights * pixel_error[pixel_ids])
         coverage_sum.index_add_(0, gaussian_ids, weights)
     return gaussian_ids
@@ -163,31 +167,40 @@ def sampled_quantiles(values, quantiles):
 
 
 def error_scores(error_sum, coverage_sum, tau):
-    """(score per Gaussian in [0, 1], statistics), consuming both accumulators.
+    """(score per Gaussian in [0, 1], statistics); leaves both accumulators unchanged.
 
-    score = reliability × clamp(mean_error / P95, 0, 1), with reliability
-    coverage / (coverage + tau) and P95 over Gaussians with coverage ≥ tau.
+    With normalized = clamp(mean_error / P95, 0, 1), reliability
+    r = coverage / (coverage + tau), and the prior the mean normalized error of
+    Gaussians with coverage ≥ tau (also P95's population):
+    score = r × normalized + (1 - r) × prior. An unseen Gaussian scores the
+    prior, so the error distribution moves capacity only by relative error.
     The score is None when no Gaussian is covered that well or every error is zero.
     """
-    mean_error = error_sum.div_(coverage_sum + EPSILON)
-    observed_errors = mean_error[coverage_sum > 0]
+    mean_error = error_sum / (coverage_sum + EPSILON)
+    observed = coverage_sum > 0
+    observed_errors = mean_error[observed]
     statistics = {"observed": len(observed_errors), "observed_fraction": len(observed_errors) / len(mean_error)}
     if len(observed_errors):
         statistics["error_mean"], statistics["error_median"], statistics["error_p95"] = (
             float(observed_errors.mean()), *sampled_quantiles(observed_errors, [0.5, 0.95]))
-    del observed_errors
-    supported = mean_error[coverage_sum >= tau]
+    del observed_errors, observed
+    supported_mask = coverage_sum >= tau
+    supported = mean_error[supported_mask]
+    statistics["supported_fraction"] = len(supported) / len(mean_error)
     if not len(supported):
         return None, {**statistics, "fallback": "no Gaussian reached the coverage tau"}
     p95 = sampled_quantiles(supported, [0.95])[0]
     del supported
     if not p95 > EPSILON:
         return None, {**statistics, "fallback": "sufficiently observed errors are zero"}
-    reliability = coverage_sum.div_(coverage_sum + tau)
-    score = mean_error.div_(p95).clamp_(0, 1).mul_(reliability)
-    if not score.sum() > 0:
+    score = mean_error.div_(p95).clamp_(0, 1)
+    prior = float(score[supported_mask].mean())
+    del supported_mask
+    statistics["prior_score"] = prior
+    if not prior > 0:
         return None, {**statistics, "fallback": "all error scores are zero"}
-    return score, statistics
+    reliability = coverage_sum / (coverage_sum + tau)
+    return score.sub_(prior).mul_(reliability).add_(prior), statistics
 
 
 def target_weights(opacity, error_score, mix):
@@ -282,7 +295,7 @@ def target_statistics(sampled_indices, error_score, opacity, group_bits, group_n
     bits = group_bits[sampled_indices]
     return {
         "count": len(sampled_indices),
-        "mean_error_score": float(error_score[sampled_indices].mean()),
+        **({"mean_error_score": float(error_score[sampled_indices].mean())} if error_score is not None else {}),
         "mean_opacity": float(opacity[sampled_indices].mean()),
         "unique": len(unique),
         "maximum_repeats": int(repeats.max()),
@@ -320,6 +333,9 @@ class ErrorAwareRefinement:
         self.next_diagnostic_step = parameters.mcmc_error_warmup_iter
         self.step = None
         self.event = None
+        # Per-Gaussian error and coverage sums, decayed at each scored event and kept
+        # aligned with the rows through relocation and addition.
+        self.error_sum = self.coverage_sum = None
         print("Error-aware MCMC scoring-view groups: " + ", ".join(
             f"{name} {int((self.groups == name).sum())}" for name in self.group_names), flush=True)
 
@@ -393,8 +409,13 @@ class ErrorAwareRefinement:
         runner, configuration = self.runner, self.runner.cfg
         device = params["means"].device
         count = len(params["means"])
-        error_sum = torch.zeros(count, device=device)
-        coverage_sum = torch.zeros(count, device=device)
+        if self.error_sum is None:
+            self.error_sum = torch.zeros(count, device=device)
+            self.coverage_sum = torch.zeros(count, device=device)
+        if len(self.error_sum) != count:
+            raise RuntimeError("error-aware MCMC sums no longer match the Gaussians")
+        self.error_sum.mul_(self.parameters.mcmc_error_decay)
+        self.coverage_sum.mul_(self.parameters.mcmc_error_decay)
         group_bits = torch.zeros(count, dtype=torch.uint8, device=device)
         sh_degree = min(self.step // configuration.sh_degree_interval, configuration.sh_degree)
         rasterize = projection_rasterizer(params, configuration)
@@ -417,13 +438,13 @@ class ErrorAwareRefinement:
             contributor_counts = torch.zeros(height * width, dtype=torch.int64, device=device) \
                 if diagnosing else None
             view_matrix = torch.linalg.inv(camera_to_world)
-            regions = contributors(rasterize, view_matrix, intrinsics, width, height,
-                                   metadata=metadata, maximum_hits=MAXIMUM_REGION_HITS)
+            regions = contributors(rasterize, view_matrix, intrinsics, width, height, metadata=metadata,
+                                   maximum_hits=MAXIMUM_REGION_HITS, blend_weights=True)
             # The generator alone holds the view's projection, so subdividing can free it.
             del metadata
-            for gaussian_ids, pixel_ids in regions:
-                seen = accumulate_errors(error_sum, coverage_sum, gaussian_ids, pixel_ids, pixel_error,
-                                         pixel_valid)
+            for gaussian_ids, pixel_ids, weights in regions:
+                seen = accumulate_errors(self.error_sum, self.coverage_sum, gaussian_ids, pixel_ids, weights,
+                                         pixel_error, pixel_valid)
                 group_bits[seen] |= bit
                 if diagnosing:
                     contributor_counts.add_(torch.bincount(pixel_ids, minlength=height * width))
@@ -432,9 +453,10 @@ class ErrorAwareRefinement:
                                   error=(pixel_error * pixel_valid).reshape(height, width),
                                   counts=contributor_counts.reshape(height, width),
                                   view_matrix=view_matrix, intrinsics=intrinsics)
-        score, statistics = error_scores(error_sum, coverage_sum, self.parameters.mcmc_error_coverage_tau)
-        del error_sum, coverage_sum
-        statistics.update(scoring_views=[self.image_name(item) for item in items], scoring_groups=[self.groups[item] for item in items])
+        score, statistics = error_scores(self.error_sum, self.coverage_sum, self.parameters.mcmc_error_coverage_tau)
+        statistics.update(event_observed_fraction=float((group_bits > 0).float().mean()),
+                          scoring_views=[self.image_name(item) for item in items],
+                          scoring_groups=[self.groups[item] for item in items])
         if diagnostic is not None:
             self.next_diagnostic_step = self.step + DIAGNOSTIC_INTERVAL
             self.save_scoring_diagnostic(diagnostic, score, rasterize)
@@ -474,7 +496,22 @@ class ErrorAwareRefinement:
                 "diagnostic_contributors_after": int(counts.sum()),
                 "diagnostic_contributor_scale": maximum}
 
+    def forget(self, rows, count=None):
+        """Drop the sums of rows whose Gaussians changed, and extend them to `count` rows."""
+        import torch
+
+        if self.error_sum is None:
+            return
+        self.error_sum[rows] = 0
+        self.coverage_sum[rows] = 0
+        if count is not None and count > len(self.error_sum):
+            padding = torch.zeros(count - len(self.error_sum), device=self.error_sum.device)
+            self.error_sum = torch.cat([self.error_sum, padding])
+            self.coverage_sum = torch.cat([self.coverage_sum, padding])
+
     def relocate_gs(self, params, optimizers, binoms, scene=None):
+        # After the warm-up every mutation goes through the ports, which match upstream with
+        # opacity weights, so the persistent sums can follow the rows.
         import torch
 
         if self.step < self.parameters.mcmc_error_warmup_iter:
@@ -484,73 +521,78 @@ class ErrorAwareRefinement:
             dead_mask = opacity <= self.strategy.min_opacity
             dead_count = int(dead_mask.sum())
             count = len(params["means"])
-            add_count = added_count(self.strategy, count)
-            if not ((self.parameters.mcmc_error_relocate and dead_count)
-                    or (self.parameters.mcmc_error_add and add_count)):
-                return self.original_relocate(params, optimizers, binoms, scene=scene)
-            memory_before = torch.cuda.memory_allocated() / 2**30
-            peak_before = torch.cuda.max_memory_allocated() / 2**30
-            start = time.monotonic()
-            score, group_bits, statistics, diagnostic = self.score(params)
-            torch.cuda.synchronize()
-            record = {
-                "step": self.step, "gaussians": count, "relocated": 0, **statistics,
-                "scoring_seconds": round(time.monotonic() - start, 3),
-                "allocated_before_gib": round(memory_before, 3),
-                "peak_before_gib": round(peak_before, 3),
-                "peak_after_scoring_gib": round(torch.cuda.max_memory_allocated() / 2**30, 3),
-                "reserved_gib": round(torch.cuda.memory_reserved() / 2**30, 3),
-            }
-            if score is None:
-                print(f"Error-aware MCMC at step {self.step}: {record['fallback']}; plain MCMC", flush=True)
-                self.write(record)
-                return self.original_relocate(params, optimizers, binoms, scene=scene)
+            score = group_bits = record = diagnostic = None
+            if ((self.parameters.mcmc_error_relocate and dead_count)
+                    or (self.parameters.mcmc_error_add and added_count(self.strategy, count))):
+                memory_before = torch.cuda.memory_allocated() / 2**30
+                peak_before = torch.cuda.max_memory_allocated() / 2**30
+                start = time.monotonic()
+                score, group_bits, statistics, diagnostic = self.score(params)
+                torch.cuda.synchronize()
+                record = {
+                    "step": self.step, "gaussians": count, "relocated": 0, **statistics,
+                    "scoring_seconds": round(time.monotonic() - start, 3),
+                    "allocated_before_gib": round(memory_before, 3),
+                    "peak_before_gib": round(peak_before, 3),
+                    "peak_after_scoring_gib": round(torch.cuda.max_memory_allocated() / 2**30, 3),
+                    "reserved_gib": round(torch.cuda.memory_reserved() / 2**30, 3),
+                }
+                if score is None:
+                    print(f"Error-aware MCMC at step {self.step}: {record['fallback']}; plain MCMC", flush=True)
             self.event = {"score": score, "group_bits": group_bits, "record": record,
                           "diagnostic": diagnostic, "start": time.monotonic()}
-            if not dead_count:
-                return 0
-            if dead_count == count:
-                record["relocation_skipped"] = "no alive candidates"
+            if not dead_count or dead_count == count:
                 return 0
             alive = ~dead_mask
-            alive_opacity, alive_score = opacity[alive], score[alive]
+            alive_opacity = opacity[alive]
+            alive_score = score[alive] if score is not None else None
             weights = (target_weights(alive_opacity, alive_score, self.parameters.mcmc_error_mix)
-                       if self.parameters.mcmc_error_relocate else alive_opacity)
+                       if alive_score is not None and self.parameters.mcmc_error_relocate else alive_opacity)
             dead_indices, sampled_indices = relocate(params, optimizers, dead_mask, binoms,
                                                      self.strategy.min_opacity, weights, scene=scene)
-            record["relocated"] = dead_count
-            record["relocation_targets"] = target_statistics(sampled_indices, score, opacity, group_bits,
-                                                              self.group_names)
-            record["relocation_candidates_mean_error_score"] = float(alive_score.mean())
-            # Neither the moved rows nor their changed parents keep a score.
-            score[dead_indices] = 0
-            score[sampled_indices] = 0
-            group_bits[dead_indices] = 0
+            self.forget(torch.cat([dead_indices, sampled_indices]))
+            if record is not None:
+                record["relocated"] = dead_count
+                record["relocation_targets"] = target_statistics(sampled_indices, score, opacity, group_bits,
+                                                                  self.group_names)
+                if alive_score is not None:
+                    record["relocation_candidates_mean_error_score"] = float(alive_score.mean())
+            if score is not None:
+                # The moved rows and their changed parents are unknown again for the addition.
+                score[dead_indices] = record["prior_score"]
+                score[sampled_indices] = record["prior_score"]
+                group_bits[dead_indices] = 0
             return dead_count
 
     def add_new_gs(self, params, optimizers, binoms, scene=None):
         import torch
 
-        if self.event is None:
+        if self.step < self.parameters.mcmc_error_warmup_iter:
             return self.original_add(params, optimizers, binoms, scene=scene)
         with torch.no_grad():
-            event, record = self.event, self.event["record"]
+            event = self.event
+            score, record = event["score"], event["record"]
             add_count = added_count(self.strategy, len(params["means"]))
-            record["added"] = add_count
             if add_count:
                 opacity = torch.sigmoid(params["opacities"].flatten())
-                weights = (target_weights(opacity, event["score"], self.parameters.mcmc_error_mix)
-                           if self.parameters.mcmc_error_add else opacity)
+                weights = (target_weights(opacity, score, self.parameters.mcmc_error_mix)
+                           if score is not None and self.parameters.mcmc_error_add else opacity)
                 sampled_indices = sample_add(params, optimizers, add_count, binoms,
                                              self.strategy.min_opacity, weights, scene=scene)
-                record["addition_targets"] = target_statistics(sampled_indices, event["score"], opacity,
-                                                               event["group_bits"], self.group_names)
-                record["addition_candidates_mean_error_score"] = float(event["score"].mean())
+                self.forget(sampled_indices, len(params["means"]))
+                if record is not None:
+                    record["addition_targets"] = target_statistics(sampled_indices, score, opacity,
+                                                                   event["group_bits"], self.group_names)
+                    if score is not None:
+                        record["addition_candidates_mean_error_score"] = float(score.mean())
+            if record is None:
+                return add_count
+            record["added"] = add_count
             torch.cuda.synchronize()
             record["mutation_seconds"] = round(time.monotonic() - event["start"], 3)
             record["peak_after_event_gib"] = round(torch.cuda.max_memory_allocated() / 2**30, 3)
             if event["diagnostic"] is not None:
-                del event["score"], event["group_bits"]
+                del event["score"], event["group_bits"], score
                 record.update(self.save_density_diagnostic(event["diagnostic"], params))
             self.write(record)
             return add_count

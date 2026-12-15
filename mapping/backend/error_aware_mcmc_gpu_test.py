@@ -157,11 +157,29 @@ def test_error_scores_favour_the_under_reconstructed_region(tmp_path, monkeypatc
     right = torch.cat([x > 0.3, torch.zeros(4, dtype=torch.bool, device="cuda")]) & ~masked
     left = torch.cat([x < -0.3, torch.zeros(4, dtype=torch.bool, device="cuda")]) & ~masked
     assert sorted(statistics["scoring_groups"]) == ["close", "far"]
-    assert (unpacked[masked] == 0).all()
+    # Unseen Gaussians score the prior.
+    torch.testing.assert_close(unpacked[masked], torch.full_like(unpacked[masked], statistics["prior_score"]))
     assert unpacked[right].mean() > 3 * unpacked[left].mean()
     opacity = runner.splats["opacities"].sigmoid()
     weights = target_weights(opacity, unpacked, 0.5)
     assert weights[right].sum() > (opacity / opacity.sum())[right].sum() + 0.1
+
+
+@pytest.mark.parametrize("packed", [False, True])
+def test_compositing_weights_sum_to_the_rendered_alpha(packed):
+    from mapping.backend.pruning import contributors, projection_rasterizer
+
+    splats = make_splats(true_colors())
+    camera_to_world, intrinsics = camera(CAMERA_DEPTHS[0])
+    with torch.no_grad():
+        _, alpha, _ = render(splats, camera_to_world[None], intrinsics[None], packed=packed)
+        rasterize = projection_rasterizer(splats, SimpleNamespace(
+            packed=packed, near_plane=0.01, far_plane=100, camera_model="pinhole", antialiased=False))
+        total = torch.zeros(SIZE * SIZE, device="cuda")
+        for _, pixel_ids, weights in contributors(rasterize, torch.linalg.inv(camera_to_world)[None],
+                                                  intrinsics[None], SIZE, SIZE, blend_weights=True):
+            total.index_add_(0, pixel_ids, weights)
+    torch.testing.assert_close(total, alpha.reshape(-1), atol=1e-3, rtol=0)
 
 
 def optimized_copy(splats):

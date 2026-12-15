@@ -6,9 +6,16 @@ weighted by each Gaussian's rendering error, to move capacity toward
 under-reconstructed detail at the same `cap_max`. It is off in every shipped
 config.
 
-This is V1: RGB error only. On the Wuxi capture it scored 0.45 dB below plain
-MCMC (see [Results](#results)), so the detail (gradient) and observation-scale
-terms are on hold.
+This is V1.1: RGB error only. V1 scored 0.45 dB below plain MCMC on the Wuxi
+capture (see [Results](#results)). V1.1 changes two things:
+
+* Scores persist across events and default to the scene's mean where coverage
+  is thin. V1 scored unseen Gaussians 0, which gave half of all draws to the
+  14–49 % of Gaussians the 4 scoring views saw.
+* Each pixel's error is split by alpha-compositing weight instead of equally
+  over its contributors.
+
+The detail (gradient) and observation-scale terms are on hold until V1.1 helps.
 
 ## Settings
 
@@ -23,6 +30,7 @@ mcmc_error_scoring_resolution: 768 # longest side, pixels
 mcmc_error_mix: 0.5                # rho
 mcmc_error_coverage_tau: 8
 mcmc_error_balanced_views: false
+mcmc_error_decay: 0.9              # sums kept per event; 0 forgets
 ```
 
 A model initialized near `cap_max`, as from depth points, reaches the cap
@@ -53,37 +61,46 @@ under `cap_max` to add), before relocation:
    ground truth area-averaged and the intrinsics scaled. Only pixels whose
    whole footprint is unmasked count.
 3. Per-pixel error: `mean_c |render − truth|`.
-4. Enumerate each pixel's contributors (`rasterize_to_indices_in_range`, as
-   significance pruning does). Each of a pixel's `K` contributors receives
-   weight `1/K`, which adds `error·w` to `error_sum` and `w` to `coverage_sum`.
-5. `mean_error = error_sum / coverage_sum` keeps a large footprint from
-   scoring high by itself. `reliability = coverage / (coverage + tau)`.
-   `score = reliability · clamp(mean_error / P95, 0, 1)`, where P95 is taken
-   over Gaussians with coverage ≥ tau, from at most 1M strided samples.
-   Unseen Gaussians score 0.
-6. Targets are drawn from
+4. Enumerate each pixel's contributors front to back
+   (`rasterize_to_indices_in_range`, as significance pruning does) and
+   recompute each one's compositing weight `T·α` as gsplat's rasterizer does.
+   Normalized to sum to 1 per pixel, a weight `w` adds `error·w` to the
+   Gaussian's `error_sum` and `w` to its `coverage_sum`.
+5. Both sums persist across events: each scored event first multiplies them
+   by `mcmc_error_decay`.
+6. `mean_error = error_sum / coverage_sum` keeps a large footprint from
+   scoring high by itself. With `normalized = clamp(mean_error / P95, 0, 1)`,
+   P95 over Gaussians with coverage ≥ tau (from at most 1M strided samples),
+   the prior the mean `normalized` over those same Gaussians, and
+   `reliability = coverage / (coverage + tau)`:
+   `score = reliability · normalized + (1 − reliability) · prior`.
+   An unseen Gaussian scores the prior, so the error distribution moves
+   capacity only by error relative to the scene, never toward whatever the
+   scoring views happened to see.
+7. Targets are drawn from
    `(1 − mix)·opacity/Σopacity + mix·opacity·score/Σ(opacity·score)`.
    Relocation draws over alive Gaussians and addition over all of them, as
    upstream. Opacity and scale corrections, parameter and optimizer-state
    copies, `cap_max`, the 1.05 growth, the 2²⁴ sampling fallback, and noise
    injection are unchanged.
-7. After relocation, the moved rows and their parents score 0 for the
-   addition that follows. All scores are discarded after the event.
+8. Relocation and addition clear the sums of the rows they change: moved rows,
+   parents, and new rows. Those score the prior until seen again, which also
+   keeps a high-error spot from drawing capacity event after event on stale
+   errors.
 
 If no Gaussian reaches coverage `tau`, or every score is zero, that event falls
-back to plain MCMC and logs the reason. The relocation and addition adapters
-are line-for-line ports of `gsplat.strategy.ops.relocate`/`sample_add` with the
-weights as an argument. With opacity weights they reproduce upstream exactly
-(`error_aware_mcmc_gpu_test.py`).
+back to opacity weights and logs the reason. The relocation and addition
+adapters are line-for-line ports of `gsplat.strategy.ops.relocate`/`sample_add`
+with the weights as an argument; after the warmup they carry every refinement,
+so the sums stay aligned with the rows. With opacity weights they reproduce
+upstream exactly (`error_aware_mcmc_gpu_test.py`).
 
 ### Limitations
 
-* Equal-contributor attribution is an approximation. A pixel's error is not
-  split by each Gaussian's alpha-compositing weight `T·α`, so a faint
-  Gaussian in front gets the same share as the opaque surface behind it.
-  Exact attribution waits until V1's runtime is measured.
-* Contributors are enumerated until transmittance falls below gsplat's
-  cut-off, so `K` matches what the rasterizer composites.
+* Normalizing per pixel gives a pixel's whole error to its contributors even
+  where they composite little of it, such as a faint Gaussian over the
+  background.
+* The sums are not checkpointed; a resumed run starts them empty.
 * Scoring at 768 px can blur away the finest residuals; V2 compares 1024 px
   and crops.
 
@@ -101,7 +118,9 @@ uses the same labels.
 Every scored event appends a line to `<result_dir>/error_aware_mcmc/events.jsonl`:
 
 * step and Gaussian count; how many were relocated and added;
-* observed count and fraction; mean, median, and P95 error;
+* observed count and fraction, over the persistent sums; the fraction the
+  current views saw; the fraction at coverage ≥ tau; the prior score; mean,
+  median, and P95 error;
 * the scoring views and their groups;
 * per target set: count, mean error score, mean opacity, unique parents,
   maximum repeats, and how many targets each group's views saw;
@@ -125,10 +144,10 @@ scoring view is saved as `step<N>_*.png`:
 
 ## Cost
 
-Scoring holds two FP32 accumulators and a group byte per Gaussian: 270 MB at
-30M Gaussians. Then come the score temporaries and each region's contributor
-lists, bounded near 200 MB by re-rasterizing quadrants of any region with
-more than 8M hits. No N × H × W tensor or autograd graph is kept. Engineering
+The two FP32 sums stay resident through refinement: 240 MB at 30M Gaussians.
+Scoring adds a group byte per Gaussian, the score temporaries, and each
+region's contributor lists and compositing weights, bounded near 250 MB by
+re-rasterizing quadrants of any region with more than 4M hits. No N × H × W tensor or autograd graph is kept. Engineering
 targets: under 15 % training time and under 1 GB extra peak at 30M. Check
 both in the report before trusting a quality result. If either is missed,
 first lower the scoring resolution or the view count.
@@ -182,7 +201,8 @@ The report does not cover:
 
 ## Results
 
-Wuxi capture, 30M Gaussians, 108 held-out views. Discussion in
+V1 (equal attribution, scores from the current views only, unseen Gaussians
+at 0). Wuxi capture, 30M Gaussians, 108 held-out views. Discussion in
 [PR #93](https://github.com/MapMindAI/EasyGaussianSplatting/pull/93).
 
 **Smoke run (6,000 iterations, seed 42).** E4 scored 20.09 dB held-out PSNR
@@ -214,7 +234,6 @@ The likely cause is unproven by these runs:
   cover 14–49 % of the Gaussians. Each event therefore sends half its
   relocations into the area those 4 views happen to show.
 
-Next: E1 (relocation only) and E2 (additions only) would test that cause; the
-mix variants E3 and E5 are not worth running. If additions alone help,
-averaging scores over many events, so they cover the whole scene, is the next
-V1 change.
+V1.1 addresses that cause with persistent sums and the prior, and changes
+attribution too. Its E0 runs equal V1's, so move only the V1 E4 runs out of
+`error_aware_mcmc/` (the sweep skips finished runs by name) and rerun `seeds`.

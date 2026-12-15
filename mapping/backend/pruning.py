@@ -98,20 +98,50 @@ def projection_rasterizer(splats, configuration):
     return rasterize
 
 
-def contributors(rasterize, view_matrix, intrinsics, width, height, metadata=None, maximum_hits=None):
-    """Yield (gaussian_ids, pixel_ids) for every pixel's contributing Gaussians.
+def contributors(rasterize, view_matrix, intrinsics, width, height, metadata=None, maximum_hits=None,
+                 blend_weights=False):
+    """Yield (gaussian_ids, pixel_ids) for every pixel's contributing Gaussians, with each
+    hit's alpha-compositing weight T·α appended when `blend_weights`.
 
     Pixel IDs index the flattened image. A region with more than
     `maximum_hits` hits is re-rasterized as four quadrants, so each yielded
-    pair stays bounded and holds every contributor of the pixels it covers.
+    tuple stays bounded and holds every contributor of the pixels it covers.
     `metadata`, when given, is the image's projection.
     """
     return _region_contributors(rasterize, view_matrix, intrinsics, width, height, metadata,
-                                maximum_hits or MAXIMUM_REGION_HITS, 0, 0, width)
+                                maximum_hits or MAXIMUM_REGION_HITS, 0, 0, width, blend_weights)
+
+
+def compositing_weights(gaussian_ids, pixel_ids, width, means2d, conics, opacities):
+    """T·α of each hit, as gsplat's rasterizer composites it.
+
+    Hits must be grouped by pixel and ordered front to back within each, as
+    rasterize_to_indices_in_range returns them; ids index the projection's arrays.
+    """
+    import torch
+
+    if len(pixel_ids) > 1 and not bool((pixel_ids[1:] >= pixel_ids[:-1]).all()):
+        raise ValueError("contributors are not grouped by pixel")
+    # gsplat's eval_gaussian_weight at the pixel centre; MAX_ALPHA is 0.99.
+    delta_x = means2d[gaussian_ids, 0] - ((pixel_ids % width).float() + 0.5)
+    delta_y = means2d[gaussian_ids, 1] - (torch.div(pixel_ids, width, rounding_mode="floor").float() + 0.5)
+    conic = conics[gaussian_ids]
+    sigma = 0.5 * (conic[:, 0] * delta_x ** 2 + conic[:, 2] * delta_y ** 2) + conic[:, 1] * delta_x * delta_y
+    del delta_x, delta_y, conic
+    alpha = (opacities[gaussian_ids] * torch.exp(-sigma)).clamp_(max=0.99)
+    del sigma
+    # Per-pixel exclusive cumulative product of (1 - α), in float64 so long sums stay exact.
+    log_transmittance = torch.log1p(-alpha.double())
+    before = log_transmittance.cumsum(0).sub_(log_transmittance)
+    del log_transmittance
+    starts = torch.ones(len(pixel_ids), dtype=torch.bool, device=pixel_ids.device)
+    starts[1:] = pixel_ids[1:] != pixel_ids[:-1]
+    first = torch.where(starts, torch.arange(len(pixel_ids), device=pixel_ids.device), 0).cummax(0).values
+    return before.sub_(before[first]).exp_().float().mul_(alpha)
 
 
 def _region_contributors(rasterize, view_matrix, intrinsics, width, height, metadata,
-                         maximum_hits, left, top, full_width):
+                         maximum_hits, left, top, full_width, blend_weights):
     import torch
     from gsplat.cuda._wrapper import (
         rasterize_num_contributing_gaussians,
@@ -138,7 +168,8 @@ def _region_contributors(rasterize, view_matrix, intrinsics, width, height, meta
                 cropped[:, 1, 2] -= region_top
                 yield from _region_contributors(rasterize, view_matrix, cropped, right - region_left,
                                                 bottom - region_top, None, maximum_hits,
-                                                left + region_left, top + region_top, full_width)
+                                                left + region_left, top + region_top, full_width,
+                                                blend_weights)
         return
     # With one camera, packed projected IDs form a dense one-camera array.
     gaussian_ids, pixel_ids, _ = rasterize_to_indices_in_range(
@@ -149,12 +180,16 @@ def _region_contributors(rasterize, view_matrix, intrinsics, width, height, meta
         width, height, metadata["tile_size"],
         metadata["isect_offsets"], metadata["flatten_ids"],
     )
+    pixel_ids = pixel_ids.long()
+    weights = compositing_weights(
+        gaussian_ids.long(), pixel_ids, width, metadata["means2d"].reshape(-1, 2),
+        metadata["conics"].reshape(-1, 3), metadata["opacities"].reshape(-1),
+    ) if blend_weights else None
     if metadata.get("gaussian_ids") is not None:
         gaussian_ids = metadata["gaussian_ids"][gaussian_ids]
-    pixel_ids = pixel_ids.long()
     if (left, top, full_width) != (0, 0, width):
         pixel_ids = (pixel_ids // width + top) * full_width + pixel_ids % width + left
-    yield gaussian_ids.long(), pixel_ids
+    yield (gaussian_ids.long(), pixel_ids) + ((weights,) if blend_weights else ())
 
 
 def score_gaussians(runner, parameters):
