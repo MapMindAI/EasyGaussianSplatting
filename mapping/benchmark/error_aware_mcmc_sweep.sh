@@ -8,8 +8,9 @@
 #   seeds   E0 and E4 at random_seed 42, 43, and 44, into <workspace>/error_aware_mcmc
 #   matrix  E0-E5 below, beside the seed runs; E0 and E4 are already done
 # The base is gsplat_train_large.proto.txt with the Wuxi grid sweep's best
-# learning rates; field=value arguments replace any value, for every run, and
-# arguments from the first --flag on go to every run's trainer.
+# learning rates; field=value arguments replace any value, for every run, in a
+# sweep directory named after them, and arguments from the first --flag on go to
+# every run's trainer.
 #
 # Example: error_aware_mcmc_sweep.sh /data/wuxi_chongansi_complete seeds --cache_images_gpu
 set -euo pipefail
@@ -74,6 +75,11 @@ case "${PHASE}" in
     ;;
 esac
 
+# Overrides change every run, so they get their own directory: cap_max=10000000
+# trains into error_aware_mcmc_cap_max_10000000.
+for override in "${OVERRIDES[@]}"; do
+  SWEEP_NAME+="_${override/=/_}"
+done
 start_sweep "${SWEEP_NAME}" "${WORKSPACE_ARGUMENT}" "${PARAMETERS_ARGUMENT}"
 SWEEP_RUN_COUNT=${#RUNS[@]}
 for run in "${RUNS[@]}"; do

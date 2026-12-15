@@ -160,9 +160,9 @@ mapping/benchmark/error_aware_mcmc_sweep.sh $W matrix --cache_images_gpu
 and measure scoring cost before the 80k-iteration runs (1.8 h for E0, 2.4 h for E4). `seeds` runs E0 and E4 at
 seeds 42, 43, and 44, to check that E4's gain exceeds seed noise before the
 matrix; the matrix then skips its finished E0 and E4. Add `field=value` arguments to change every run, such as
-`cap_max=5000000` for a smaller-scene pass, or
-`mcmc_error_balanced_views=true` for the balanced ablation, which then needs
-another sweep directory. Regenerate the report alone with
+`cap_max=10000000` for a smaller cap, or `mcmc_error_balanced_views=true` for
+the balanced ablation. Each set trains into its own sweep directory, named
+after the overrides, such as `error_aware_mcmc_cap_max_10000000`. Regenerate the report alone with
 `python3 -m mapping.benchmark.summarize_error_aware_mcmc <sweep> <workspace>`.
 
 The report's primary comparison uses held-out views only. These are views at
