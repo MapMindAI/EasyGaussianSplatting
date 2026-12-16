@@ -7,8 +7,7 @@ to load "<data_dir>/masks/<image_name>.png" alongside each image. Images
 listed in "<data_dir>/excluded_images.txt" (mapping/image_selection.py) are
 left out of both splits. Takes
 simple_trainer's own arguments, plus --job_parameters, --skip_render_images,
---cache_images_gpu, --seed (in place of simple_trainer's fixed 42), and
---observation_scale_only (write the observation-scale diagnostics, then exit).
+--cache_images_gpu, and --observation_scale_only (write the observation-scale diagnostics, then exit).
 """
 import concurrent.futures
 import functools
@@ -570,17 +569,15 @@ def skip_render_images(trainer_globals):
 original_cli = gsplat.distributed.cli
 
 
-def take_flag(name, has_value=False):
-    """Remove --name (and its value) from sys.argv; the value, True, or None if absent."""
+def take_flag(name):
+    """Remove the flag `name` from sys.argv; whether it was there."""
     if name not in sys.argv:
-        return None
-    index = sys.argv.index(name)
-    value = sys.argv[index + 1] if has_value else True
-    del sys.argv[index:index + 1 + has_value]
-    return value
+        return False
+    sys.argv.remove(name)
+    return True
 
 
-def seed_random(trainer, seed):
+def seed_trainer(trainer, seed):
     """Seed the Runner with `seed` + local rank rather than simple_trainer's 42 + local rank."""
     original = trainer["set_random_seed"]
     trainer["set_random_seed"] = lambda _: original(seed + int(os.environ.get("LOCAL_RANK", 0)))
@@ -592,8 +589,8 @@ def cli_with_configuration(function, configuration, verbose=False):
     if training and parameters.mcmc_observation_scale_enabled:
         from mapping.backend.observation_scale_strategy import attach_observation_scale
         attach_observation_scale(function.__globals__, parameters, observation_scale_only)
-    if seed is not None:
-        seed_random(function.__globals__, seed)
+    if parameters is not None:
+        seed_trainer(function.__globals__, parameters.random_seed)
     # simple_trainer's functions and classes are only reachable once
     # runpy has defined them, through the globals of its main.
     record_per_image_metrics(function.__globals__["Runner"])
@@ -607,11 +604,8 @@ def cli_with_configuration(function, configuration, verbose=False):
 
 
 gsplat.distributed.cli = cli_with_configuration
-render_images_skipped = bool(take_flag("--skip_render_images"))
-seed = take_flag("--seed", has_value=True)
-if seed is not None:
-    seed = int(seed)
-observation_scale_only = bool(take_flag("--observation_scale_only"))
+render_images_skipped = take_flag("--skip_render_images")
+observation_scale_only = take_flag("--observation_scale_only")
 if take_flag("--cache_images_gpu"):
     # simple_trainer preloads under --cache_images; cache_encoded_images decides what.
     if "--cache_images" not in sys.argv:

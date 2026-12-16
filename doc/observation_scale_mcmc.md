@@ -86,17 +86,19 @@ track scale (at least 1 when the frustum search finds the track's closest
 camera or a closer one). Depth points keep no track, so they get only the
 frustum test.
 
-`--observation_scale_only` writes these and exits before training.
-`--seed N` seeds the trainer with N in place of simple_trainer's 42.
+`--observation_scale_only` writes these and exits before training. The
+`random_seed` parameter (default 42) seeds the trainer.
 
 ## Benchmark
 
-`mapping/benchmark/observation_scale_mcmc_benchmark.sh` runs each stage inside
-the dev container, starting every run from the large config with the best cell
-of the [Wuxi Chongansi Complete Grid Sweep](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Wuxi-Chongansi-Complete-Grid-Sweep)
+`mapping/benchmark/observation_scale_mcmc_sweep.sh`, shaped like
+[PR #93](https://github.com/MapMindAI/EasyGaussianSplatting/pull/93)'s
+`error_aware_mcmc_sweep.sh`, trains every run from the large config with the
+best cell of the [Wuxi Chongansi Complete Grid Sweep](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Wuxi-Chongansi-Complete-Grid-Sweep)
 (`means_lr: 0.0001`, `scales_lr: 0.005`, `opacities_lr: 0.002`, sh 0, 30M,
-80,000 iterations, seed 42). Results go to
-`<workspace>/observation_scale_mcmc/`.
+80,000 iterations), evaluates every run at every 8th image, and writes
+`report.md` into the sweep. Run the tests, then the phases in order, in the dev
+container on the GPU host:
 
 | Run | Prior | Strength |
 | --- | --- | ---: |
@@ -106,19 +108,25 @@ of the [Wuxi Chongansi Complete Grid Sweep](https://github.com/MapMindAI/EasyGau
 | D3 | relocation | 1.0 |
 
 ```bash
-B=mapping/benchmark/observation_scale_mcmc_benchmark.sh
-W=data/wuxi_chongansi_complete
-bash $B tests             # unit and GPU tests, then the whole suite
-bash $B metadata $W       # Stage A: diagnostics only
-bash $B smoke $W          # Stage B: D0 and D2, 6,000 iterations
-bash $B full $W           # Stage C: D0-D3, then evaluate_sweep.sh 8
-bash $B seeds $W 0.5 1,2  # D0 and the chosen strength with seeds 1 and 2
-bash $B renders $W        # held-out renders with images, for the visual comparison
-bash $B report $W         # full/report.md
+bash gsplat_server/proto/build.sh
+PYTHONPATH=$PWD python3 -m pytest -q mapping/backend/observation_scale_mcmc_test.py \
+  mapping/backend/observation_scale_mcmc_gpu_test.py mapping/benchmark/summarize_observation_scale_mcmc_test.py
+
+S=mapping/benchmark/observation_scale_mcmc_sweep.sh
+W=/path/to/wuxi_chongansi_complete
+$S $W metadata                   # diagnostics only: observation_scale_mcmc_metadata/prior/
+$S $W smoke  --cache_images_gpu  # D0 and D2, 6,000 iterations: observation_scale_mcmc_smoke/
+$S $W seeds  --cache_images_gpu  # D0 and D2 at random_seed 42, 43, 44: observation_scale_mcmc/
+$S $W matrix --cache_images_gpu  # adds D1 and D3; finished runs are skipped by name
+$S $W renders                    # held-out renders with images, for the close and far views
 ```
 
-Stage B checks integration and cost only; relocation's effect builds over the
-whole run. The report (`summarize_observation_scale_mcmc.py`) gives PSNR, SSIM,
+`smoke` checks integration and cost only; relocation's effect builds over the
+whole run. `seeds` checks that D2's change exceeds seed noise before the
+matrix. `field=value` arguments change every run and train into their own
+sweep directory, such as `observation_scale_mcmc_cap_max_10000000`. Regenerate
+a report alone with `python3 -m mapping.benchmark.summarize_observation_scale_mcmc
+<sweep> --view-depths <metadata views csv>`. The report (`summarize_observation_scale_mcmc.py`) gives PSNR, SSIM,
 and LPIPS on the 108 held-out views and on every 8th view, split into
 close, medium, and far terciles by median SfM depth, cube faces (`down` is the
 downward view), and flights, each with the per-view PSNR change from D0; the

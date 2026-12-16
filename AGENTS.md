@@ -28,7 +28,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 ├── mapping/
 │   ├── benchmark/                # Parameter sweeps and their Markdown report.
 │   │   ├── evaluate_sweep.sh     # Each run's checkpoint in a sweep or workspace evaluated with another test_every.
-│   │   ├── observation_scale_mcmc_benchmark.sh # Observation-scale MCMC tests, diagnostics, runs, and report.
+│   │   ├── observation_scale_mcmc_sweep.sh # Observation-scale MCMC diagnostics, runs, evaluation, and report.
 │   │   ├── summarize_observation_scale_mcmc.py # That report: views by distance, face, and flight.
 │   │   ├── summarize_observation_scale_mcmc_test.py # View groups, comparisons, and report rows.
 │   │   ├── grid_sweep.sh         # gsplat_train.sh once per combination of field values.

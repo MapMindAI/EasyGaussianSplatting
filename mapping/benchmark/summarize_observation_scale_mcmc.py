@@ -32,7 +32,7 @@ from mapping.benchmark.summarize_gsplat_sweep import (
     table,
 )
 
-SEED_SUFFIX = re.compile(r"__seed_\d+$")
+SEED_SUFFIX = re.compile(r"_seed\d+$")
 EVALUATIONS = (("Held-out views (test_every 64, never trained on)", "stats"),
                ("Every 8th view (874 on Wuxi, mostly trained on)", "renders_test_every_8/stats"))
 VISUAL_VIEWS = 3

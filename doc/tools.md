@@ -356,8 +356,8 @@ An optional third argument names the workspace when it is neither the runs
 folder nor its parent, such as for the merged model of
 `scripts/gsplat_train_blocks.sh`.
 
-`mapping/benchmark/observation_scale_mcmc_benchmark.sh` runs the
-[observation-scale MCMC](observation_scale_mcmc.md) experiment stage by stage.
+`mapping/benchmark/observation_scale_mcmc_sweep.sh` trains, evaluates, and reports
+the [observation-scale MCMC](observation_scale_mcmc.md) experiments phase by phase.
 
 The [historical sweep configurations](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Parameter-Sweep)
 are documented in the wiki. To sweep on a remote GPU instead,

@@ -44,8 +44,8 @@ def test_report_compares_runs_and_relocation(tmp_path):
               "unique_parents": 9, "seconds": 0.2, "population_close_score_histogram": [1] * 10}
     write_run(tmp_path / "D0_baseline", 20.0)
     write_run(tmp_path / "D2_strength_0.5", 20.5, [record, record])
-    write_run(tmp_path / "D2_strength_0.5__seed_1", 20.3)
-    write_run(tmp_path / "D2_strength_0.5__seed_2", 20.7)
+    write_run(tmp_path / "D2_strength_0.5_seed43", 20.3)
+    write_run(tmp_path / "D2_strength_0.5_seed44", 20.7)
     depths = tmp_path / "views.csv"
     depths.write_text("image,median_depth\n" + "".join(f"{image},{index}\n" for index, image in enumerate(IMAGES)))
     main([str(tmp_path), "--view-depths", str(depths), "--flight", "all_frames=0-2"])

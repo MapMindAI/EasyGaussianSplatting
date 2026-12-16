@@ -102,6 +102,9 @@ mcmc_observation_scale_enabled: false
 mcmc_observation_scale_strength: 0.5
 mcmc_observation_scale_candidate_groups: 8
 
+# simple_trainer's own seed.
+random_seed: 42
+
 
 # Spherical-harmonic degree for view-dependent colour.
 sh_degree: 3

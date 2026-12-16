@@ -139,11 +139,13 @@ message JobParameters {
   // MCMC only: weight relocation parents by how closely a training camera saw
   // their initial position (doc/observation_scale_mcmc.md). Off in every
   // shipped config.
-  bool mcmc_observation_scale_enabled = 51;
+  bool mcmc_observation_scale_enabled = 62;
   // Relocation weight is opacity * (1 + strength * close_score), close_score in [0, 1].
-  float mcmc_observation_scale_strength = 52;
+  float mcmc_observation_scale_strength = 63;
   // Nearest capture positions searched for a camera that sees each Gaussian.
-  int32 mcmc_observation_scale_candidate_groups = 53;
+  int32 mcmc_observation_scale_candidate_groups = 64;
+  // Seed of the trainer's random generators.
+  int32 random_seed = 60;
 
   message Color {
     // Channel intensities in [0, 1].
