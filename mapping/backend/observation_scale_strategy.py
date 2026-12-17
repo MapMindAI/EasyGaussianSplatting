@@ -240,9 +240,9 @@ def peak_memory_bytes():
 
 def with_intrinsics(rasterize_splats):
     """Runner.rasterize_splats that also returns its Ks in info, for the refresh's focal lengths."""
-    def rasterize(*args, **kwargs):
-        colors, alphas, info = rasterize_splats(*args, **kwargs)
-        info["Ks"] = kwargs["Ks"] if "Ks" in kwargs else args[1]
+    def rasterize(self, camtoworlds, Ks, *args, **kwargs):
+        colors, alphas, info = rasterize_splats(self, camtoworlds, Ks, *args, **kwargs)
+        info["Ks"] = Ks
         return colors, alphas, info
 
     return rasterize
@@ -253,6 +253,8 @@ def attach_observation_scale(trainer, parameters, diagnostics_only=False):
     strategy; with `diagnostics_only`, exit after writing the diagnostics."""
     runner_class = trainer["Runner"]
     original_init = runner_class.__init__
+    # On the class: the Runner's Stage keeps the bound method it is built with.
+    runner_class.rasterize_splats = with_intrinsics(runner_class.rasterize_splats)
 
     def __init__(self, *args, **kwargs):
         original_init(self, *args, **kwargs)
@@ -294,6 +296,5 @@ def attach_observation_scale(trainer, parameters, diagnostics_only=False):
             result_dir / RELOCATION_LOG_NAME, refresh_every, diagnostics["log_scale_bounds"])
         if refresh_every:
             self.scene.signal[WINDOW_SCALE] = torch.zeros(len(scores), device=self.device)
-            self.rasterize_splats = with_intrinsics(self.rasterize_splats)
 
     runner_class.__init__ = __init__

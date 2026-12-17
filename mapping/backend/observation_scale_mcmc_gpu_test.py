@@ -239,6 +239,7 @@ def test_runner_hook_scores_the_initial_gaussians_and_swaps_the_strategy(tmp_pat
             self.scene = GaussianScene.from_splats(make_splats(points), id="scene")
             self.splats = self.scene.splats
             self.world_size, self.device = 1, "cuda"
+            self.render = self.rasterize_splats  # bound before attach, as simple_trainer's Stage
             self.cfg = SimpleNamespace(
                 strategy=MCMCStrategy(), batch_size=4, patch_size=None, init_type="sfm", data_type="colmap",
                 with_eval3d=False, with_ut=False, camera_model="pinhole", pose_opt=False,
@@ -267,7 +268,7 @@ def test_runner_hook_scores_the_initial_gaussians_and_swaps_the_strategy(tmp_pat
     assert runner.cfg.strategy.log_scale_bounds == json.loads((tmp_path / DIAGNOSTICS_NAME).read_text())[
         "log_scale_bounds"]
     assert (runner.scene.signal[WINDOW_SCALE] == 0).all() and len(runner.scene.signal[WINDOW_SCALE]) == len(points)
-    assert runner.rasterize_splats(None, Ks="intrinsics", width=1, height=1)[2]["Ks"] == "intrinsics"
+    assert runner.render(None, Ks="intrinsics", width=1, height=1)[2]["Ks"] == "intrinsics"
 
     with pytest.raises(SystemExit):
         attach_observation_scale({"Runner": Runner}, parameters, diagnostics_only=True)
