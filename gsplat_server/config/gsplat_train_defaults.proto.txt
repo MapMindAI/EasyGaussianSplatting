@@ -97,20 +97,18 @@ mcmc_prune_scoring_views: 32
 mcmc_prune_resolution: 256
 mcmc_prune_keep_cap_max: false
 
-# MCMC only: error-aware relocation and addition targets; off, as V1 scored
-# 0.45 dB below plain MCMC (doc/error_aware_mcmc.md). Not combinable with pruning.
+# MCMC only: error-aware relocation and addition targets; off until a benchmark
+# shows a gain (doc/error_aware_mcmc.md). Not combinable with pruning.
 mcmc_error_enabled: false
 mcmc_error_relocate: true
 mcmc_error_add: true
 # Starting at the cap makes MCMC fill it within a few refinements; a later start
 # leaves only relocation error-aware.
 mcmc_error_warmup_iter: 1000
-mcmc_error_scoring_views: 4
-mcmc_error_scoring_resolution: 768
 mcmc_error_mix: 0.5
 mcmc_error_coverage_tau: 8
-mcmc_error_balanced_views: false
 mcmc_error_decay: 0.9
+mcmc_error_detail_weight: 0
 
 # simple_trainer's own seed.
 random_seed: 42

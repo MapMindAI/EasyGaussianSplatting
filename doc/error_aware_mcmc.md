@@ -6,16 +6,17 @@ weighted by each Gaussian's rendering error, to move capacity toward
 under-reconstructed detail at the same `cap_max`. It is off in every shipped
 config.
 
-This is V1.1: RGB error only. V1 scored 0.45 dB below plain MCMC on the Wuxi
-capture (see [Results](#results)). V1.1 changes two things:
+This is V2. It attributes error from every training step at the training
+resolution, and adds an image-gradient (detail) error term. V1 and V1.1 scored
+4 views at 768 px per refinement instead (see [Results](#results)). Because
+each pixel's compositing weights sum to at most 1, and the sums decay by 0.9
+per refinement, those 4 views bounded the average coverage per Gaussian at
+4 · 768² / (0.1 · 30M) ≈ 0.79: far below `tau`, so almost every score stayed
+at the prior. Downscaling 1920 px images to 768 px also removed the fine
+detail the scores were meant to find. Training renders give about 200 full
+views per refinement interval.
 
-* Scores persist across events and default to the scene's mean where coverage
-  is thin. V1 scored unseen Gaussians 0, which gave half of all draws to the
-  14–49 % of Gaussians the 4 scoring views saw.
-* Each pixel's error is split by alpha-compositing weight instead of equally
-  over its contributors.
-
-The detail (gradient) and observation-scale terms are on hold until V1.1 helps.
+The observation-scale term (V3) is on hold until V2 helps.
 
 ## Settings
 
@@ -25,12 +26,10 @@ mcmc_error_enabled: true
 mcmc_error_relocate: true          # error-aware relocation targets
 mcmc_error_add: true               # error-aware addition parents
 mcmc_error_warmup_iter: 1000       # plain MCMC before this
-mcmc_error_scoring_views: 4
-mcmc_error_scoring_resolution: 768 # longest side, pixels
 mcmc_error_mix: 0.5                # rho
 mcmc_error_coverage_tau: 8
-mcmc_error_balanced_views: false
-mcmc_error_decay: 0.9              # sums kept per event; 0 forgets
+mcmc_error_decay: 0.9              # sums kept per refinement; 0 forgets
+mcmc_error_detail_weight: 0        # lambda_detail; 0 is RGB error alone
 ```
 
 A model initialized near `cap_max`, as from depth points, reaches the cap
@@ -39,54 +38,52 @@ within a few refinements; the 6,000-iteration smoke run reached it at step
 
 With `mcmc_error_enabled: false` or `mcmc_error_mix: 0` nothing is attached
 and MCMC runs as upstream, random draws included. `random_seed` (default 42,
-simple_trainer's own) seeds the trainer and the scoring-view order.
+simple_trainer's own) seeds the trainer.
 
-EA-MCMC requires one GPU, full images, standard pinhole rasterization, and
-neither `random_bkgd` nor `post_processing`; other modes are rejected at
-start-up. It cannot be combined with significance pruning yet. A `--ckpt`
-evaluation never scores.
+EA-MCMC requires one GPU, batch size 1, full images, standard pinhole
+rasterization, and neither `random_bkgd` nor `post_processing`; other modes
+are rejected at start-up. It cannot be combined with significance pruning yet.
+A `--ckpt` evaluation never scores.
 
 ## Algorithm
 
-At each MCMC refinement from `mcmc_error_warmup_iter` to `refine_stop_iter`,
-when either switched-on step has work (a dead Gaussian to relocate, or room
-under `cap_max` to add), before relocation:
+From one refinement interval before `mcmc_error_warmup_iter` until
+`refine_stop_iter`, after each training step's optimizer step and before
+MCMC's own refinement:
 
-1. Draw `mcmc_error_scoring_views` training views. The order is a seeded
-   permutation, reshuffled when exhausted. Balanced selection draws
-   round-robin over observation groups.
-2. Render each view with training's own `rasterize_splats`: background,
-   appearance module, pose adjustment, current SH degree, and rasterize mode.
-   Views larger than the scoring resolution are scored downscaled, with the
-   ground truth area-averaged and the intrinsics scaled. Only pixels whose
-   whole footprint is unmasked count.
-3. Per-pixel error: `mean_c |render − truth|`.
-4. Enumerate each pixel's contributors front to back
-   (`rasterize_to_indices_in_range`, as significance pruning does) and
-   recompute each one's compositing weight `T·α` as gsplat's rasterizer does.
-   Normalized to sum to 1 per pixel, a weight `w` adds `error·w` to the
-   Gaussian's `error_sum` and `w` to its `coverage_sum`.
-5. Both sums persist across events: each scored event first multiplies them
+1. Take the step's render and ground truth as `ssim_loss` received them, and
+   its mask and projection (`info`) from `rasterize_splats`. Training's
+   background, appearance module, pose adjustment, SH degree, and resolution
+   all apply.
+2. Per-pixel error: `rgb = mean_c |render − truth|`. With a detail weight λ,
+   add `λ · s · (|Gx Δ| + |Gy Δ|)`. Here Δ is the luminance difference, Gx and
+   Gy are Sobel filters (so this is the difference of gradient vectors), and s
+   rescales the term to the view's mean RGB error. A gradient counts only where
+   its whole 3×3 neighbourhood is unmasked and inside the image.
+3. Attribute it to the view's Gaussians by compositing weight
+   `w = T·α`: render ones in two channels from the step's projection and
+   back-propagate `(error, 1)` on valid pixels. Each Gaussian's channel
+   gradients are `Σ_p w·error` and `Σ_p w`, added to its `error_sum` and
+   `coverage_sum`. One extra forward and backward rasterization per step; no
+   contributor lists.
+4. At each refinement after the warm-up, `mean_error = error_sum /
+   coverage_sum`, which keeps a large footprint from scoring high by itself.
+   With `normalized = clamp(mean_error / P95, 0, 1)`, P95 over Gaussians with
+   coverage ≥ tau (from at most 1M strided samples), the prior the mean
+   `normalized` over those same Gaussians, and `reliability = coverage /
+   (coverage + tau)`: `score = reliability · normalized + (1 − reliability) ·
+   prior`. An unseen Gaussian scores the prior. Both sums are then multiplied
    by `mcmc_error_decay`.
-6. `mean_error = error_sum / coverage_sum` keeps a large footprint from
-   scoring high by itself. With `normalized = clamp(mean_error / P95, 0, 1)`,
-   P95 over Gaussians with coverage ≥ tau (from at most 1M strided samples),
-   the prior the mean `normalized` over those same Gaussians, and
-   `reliability = coverage / (coverage + tau)`:
-   `score = reliability · normalized + (1 − reliability) · prior`.
-   An unseen Gaussian scores the prior, so the error distribution moves
-   capacity only by error relative to the scene, never toward whatever the
-   scoring views happened to see.
-7. Targets are drawn from
+5. Targets are drawn from
    `(1 − mix)·opacity/Σopacity + mix·opacity·score/Σ(opacity·score)`.
    Relocation draws over alive Gaussians and addition over all of them, as
    upstream. Opacity and scale corrections, parameter and optimizer-state
    copies, `cap_max`, the 1.05 growth, the 2²⁴ sampling fallback, and noise
    injection are unchanged.
-8. Relocation and addition clear the sums of the rows they change: moved rows,
-   parents, and new rows. Those score the prior until seen again, which also
-   keeps a high-error spot from drawing capacity event after event on stale
-   errors.
+6. Relocation and addition clear the sums of the rows they change: moved rows,
+   parents, and new rows. Those score the prior until seen again. Plain MCMC's
+   refinements before the warm-up clear all sums, so only the last interval
+   before it counts.
 
 If no Gaussian reaches coverage `tau`, or every score is zero, that event falls
 back to opacity weights and logs the reason. The relocation and addition
@@ -97,60 +94,60 @@ upstream exactly (`error_aware_mcmc_gpu_test.py`).
 
 ### Limitations
 
-* Normalizing per pixel gives a pixel's whole error to its contributors even
-  where they composite little of it, such as a faint Gaussian over the
-  background.
+* Errors come from the render before that step's optimizer update.
+* Lighting differences, moving objects, and misalignment still add error that
+  more Gaussians cannot fix; the detail term only shifts the balance toward
+  structure.
 * The sums are not checkpointed; a resumed run starts them empty.
-* Scoring at 768 px can blur away the finest residuals; V2 compares 1024 px
-  and crops.
 
 ## Observation groups
 
-Scoring views are labelled `close`, `medium`, or `far` by tertile of each
+Training views are labelled `close`, `medium`, or `far` by tertile of each
 image's median SfM-point depth. That is the camera-to-surface distance, not
 the altitude. Images without SfM points are labelled `unobserved`.
 `<workspace>/observation_groups.txt`, with lines `<image name> <group>` such as
-flight labels, replaces those labels (at most 8 groups). The report generator
-uses the same labels.
+flight labels, replaces those labels (at most 8 groups). The event log counts
+attributed views and targets by these labels, and the report generator uses
+them too.
 
 ## Logs and diagnostics
 
 Every scored event appends a line to `<result_dir>/error_aware_mcmc/events.jsonl`:
 
 * step and Gaussian count; how many were relocated and added;
-* observed count and fraction, over the persistent sums; the fraction the
-  current views saw; the fraction at coverage ≥ tau; the prior score; mean,
-  median, and P95 error;
-* the scoring views and their groups;
+* training views attributed since the last scored event, in total and by
+  observation group;
+* observed count and fraction, over the persistent sums; the fraction at
+  coverage ≥ tau; the prior score; mean, median, and P95 error;
 * per target set: count, mean error score, mean opacity, unique parents,
-  maximum repeats, and how many targets each group's views saw;
-* the candidates' mean score, for comparison with the targets';
+  maximum repeats, and how many targets each group's views saw since their
+  sums were last cleared;
+* per target set, a parent's exact expected error score under the error-aware
+  draw and under upstream MCMC's opacity draw, the reference for the shift;
 * scoring and mutation seconds;
 * GPU memory: allocated before, global peak before and after scoring, after
   the event, and reserved.
 
 The peak is global and never reset, so the training statistics stay
-comparable with the baseline. Scoring raised the peak when
-`peak_after_scoring_gib` exceeds `peak_before_gib`.
+comparable with the baseline.
 
-At the first scored event, and then every 10,000 iterations, the first
-scoring view is saved as `step<N>_*.png`:
+At the first scored event, and then every 10,000 iterations, that step's
+training view is saved as `step<N>_*.png`:
 
-* ground truth;
-* render;
-* RGB residual, scaled to its P99;
+* ground truth and render;
+* RGB error, and with a detail weight the detail error and the combined error,
+  each scaled to its P99;
 * the per-Gaussian error score rendered;
 * contributors per pixel before and after the refinement, on one scale.
 
 ## Cost
 
-The two FP32 sums stay resident through refinement: 240 MB at 30M Gaussians.
-Scoring adds a group byte per Gaussian, the score temporaries, and each
-region's contributor lists and compositing weights, bounded near 250 MB by
-re-rasterizing quadrants of any region with more than 4M hits. No N × H × W tensor or autograd graph is kept. Engineering
-targets: under 15 % training time and under 1 GB extra peak at 30M. Check
-both in the report before trusting a quality result. If either is missed,
-first lower the scoring resolution or the view count.
+Three per-Gaussian sums stay resident through refinement: 270 MB at 30M
+Gaussians. Each attributed step adds a two-channel forward and backward
+rasterization, whose backward allocates gradients for the projected means,
+conics, and opacities (about 1 GB at 30M, freed at once). Engineering targets:
+under 15 % training time and under 1 GB extra peak at 30M. Check both in the
+smoke run before trusting a quality result.
 
 ## Benchmark
 
@@ -163,45 +160,51 @@ writes `report.md`. Run the phases in order on the GPU host:
 W=/path/to/wuxi_chongansi_complete
 mapping/benchmark/error_aware_mcmc_sweep.sh $W smoke  --cache_images_gpu
 mapping/benchmark/error_aware_mcmc_sweep.sh $W seeds  --cache_images_gpu
+mapping/benchmark/error_aware_mcmc_sweep.sh $W detail --cache_images_gpu
 mapping/benchmark/error_aware_mcmc_sweep.sh $W matrix --cache_images_gpu
 ```
 
-| Run | Relocation | Addition | Mix |
-| --- | --- | --- | --- |
-| `E0_baseline` | original | original | 0 |
-| `E1_relocate_mix_0.5` | error-aware | original | 0.5 |
-| `E2_add_mix_0.5` | original | error-aware | 0.5 |
-| `E3_both_mix_0.25` | error-aware | error-aware | 0.25 |
-| `E4_both_mix_0.5` | error-aware | error-aware | 0.5 |
-| `E5_both_mix_0.75` | error-aware | error-aware | 0.75 |
+| Run | Relocation | Addition | Mix | Detail weight |
+| --- | --- | --- | --- | --- |
+| `E0_baseline` | original | original | 0 | — |
+| `E1_relocate_mix_0.5` | error-aware | original | 0.5 | 0 |
+| `E2_add_mix_0.5` | original | error-aware | 0.5 | 0 |
+| `E3_both_mix_0.25` | error-aware | error-aware | 0.25 | 0 |
+| `E4_both_mix_0.5` | error-aware | error-aware | 0.5 | 0 |
+| `E5_both_mix_0.75` | error-aware | error-aware | 0.75 | 0 |
+| `E6_detail_<λ>` | error-aware | error-aware | 0.5 | 0.25, 0.5, 1 |
 
-`smoke` runs E0 and E4 for 6,000 iterations at full scale, to catch failures
-and measure scoring cost before the 80k-iteration runs (1.8 h for E0, 2.4 h for E4). `seeds` runs E0 and E4 at
-seeds 42, 43, and 44, to check that E4's gain exceeds seed noise before the
-matrix; the matrix then skips its finished E0 and E4. Add `field=value` arguments to change every run, such as
-`cap_max=10000000` for a smaller cap, or `mcmc_error_balanced_views=true` for
-the balanced ablation. Each set trains into its own sweep directory, named
-after the overrides, such as `error_aware_mcmc_cap_max_10000000`. Regenerate the report alone with
+`smoke` runs E0, E4, and E6 at λ 0.5 for 6,000 iterations at full scale, to
+catch failures and measure the attribution cost. `seeds` runs E0 and E4 at
+seeds 42 and 43, and `detail` runs E6 at each λ and both seeds. The matrix then
+skips its finished E0 and E4. V2 trains into `error_aware_mcmc_v2` and
+`error_aware_mcmc_v2_smoke`. E0 is plain MCMC, so link finished E0 runs from an
+earlier sweep there instead of retraining them. Add `field=value` arguments to
+change every run, such as `cap_max=10000000` for a smaller cap. Each set trains
+into its own sweep directory, named after the overrides, such as
+`error_aware_mcmc_v2_cap_max_10000000`. Regenerate the report alone with
 `python3 -m mapping.benchmark.summarize_error_aware_mcmc <sweep> <workspace>`.
 
 The report's primary comparison uses held-out views only. These are views at
 multiples of the run's training `test_every` (64) in sorted order; the
 test-every-8 views include trained ones. The report breaks them down by
 observation distance, face (`down` is downward-facing), and flight, against
-`E0_baseline`. It also covers seed spread, wall time, peak memory, and the
-event table: fallbacks, scoring cost, and the target lift (targets' mean
-error score over candidates').
+the `E0_baseline` run of the same seed. It also covers each configuration's
+mean change over seeds, seed spread, wall time, peak memory, and the event
+table: fallbacks, scoring cost, and the target lift (the expected error score
+under the error-aware draw over that under the opacity draw).
 
 The report does not cover:
 
 * a panorama-level holdout, where sibling faces of a held-out view are also
   left out of training;
-* comparison at equal training time;
-* high-detail crops.
+* comparison at equal training time.
 
 ## Results
 
-V1 (equal attribution, scores from the current views only, unseen Gaussians
+V2 has no results yet.
+
+**V1** (equal attribution, scores from the current views only, unseen Gaussians
 at 0). Wuxi capture, 30M Gaussians, 108 held-out views. Discussion in
 [PR #93](https://github.com/MapMindAI/EasyGaussianSplatting/pull/93).
 
@@ -234,6 +237,10 @@ The likely cause is unproven by these runs:
   cover 14–49 % of the Gaussians. Each event therefore sends half its
   relocations into the area those 4 views happen to show.
 
-V1.1 addresses that cause with persistent sums and the prior, and changes
-attribution too. Its E0 runs equal V1's, so move only the V1 E4 runs out of
-`error_aware_mcmc/` (the sweep skips finished runs by name) and rerun `seeds`.
+**V1.1** (persistent sums with the prior; T·α attribution, normalized per
+pixel; still 4 views at 768 px). Seeds 42–44, mean change from the same-seed
+E0: +0.02 dB held-out at both 30M and 10M, and +0.01–0.02 dB on all 874
+test-every-8 views; SSIM and LPIPS unchanged. Neutral. At `tau` 8 only 0.9 %
+of Gaussians at 30M had enough coverage; `tau` 1 and 0.25 (seeds 42 and 43)
+raised that to 6 % and 15 % but changed held-out PSNR by +0.04 and +0.01 dB.
+The coverage bound above explains both. Discussion in PR #93.

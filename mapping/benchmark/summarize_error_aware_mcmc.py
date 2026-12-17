@@ -7,7 +7,8 @@ error_aware_mcmc/events.jsonl. Views are labelled close/medium/far like the
 trainer's scoring groups (<workspace>/observation_groups.txt when present,
 else tertiles of median SfM depth), by cube face, and by flight (the image
 path above the face folder). "Held out" means never trained on: a multiple
-of the run's own test_every in the sorted image list.
+of the run's own test_every in the sorted image list. Each run is compared
+with the baseline run of its seed (`_seed<N>` suffix) when there is one.
 
 Usage: python3 -m mapping.benchmark.summarize_error_aware_mcmc <sweep_dir> <workspace>
            [--baseline E0_baseline] [--evaluate-every 8] > report.md
@@ -30,6 +31,7 @@ from mapping.panorama_database import DEFAULT_FACES
 
 METRICS = ("psnr", "ssim", "lpips")
 METRIC_HEADINGS = ["Views", "PSNR", "ΔPSNR", "SSIM", "LPIPS", "ΔLPIPS"]
+SEED_SUFFIX = re.compile(r"_seed\d+$")
 
 
 def face_and_flight(name):
@@ -94,43 +96,71 @@ def metric_cells(result, baseline):
             f"{result['lpips']:.4f}", delta("lpips")]
 
 
-def grouped_section(title, runs, baseline, labels, scope):
+def paired_baselines(runs, baseline_name):
+    """{run name: the baseline run of its seed, else `baseline_name`'s run, else None}."""
+    by_name = {run["name"]: run for run in runs}
+    baselines = {}
+    for run in runs:
+        seed = SEED_SUFFIX.search(run["name"])
+        baselines[run["name"]] = by_name.get(baseline_name + seed.group(0) if seed else baseline_name,
+                                             by_name.get(baseline_name))
+    return baselines
+
+
+def baseline_means(baseline, scope):
+    return means(baseline["rows"], scope(baseline)) if baseline else None
+
+
+def grouped_section(title, runs, baselines, labels, scope):
     groups = sorted(set(labels.values()))
     rows = []
     for group in groups:
         def in_group(run):
             return [name for name in scope(run) if labels.get(name) == group]
 
-        base = means(baseline["rows"], in_group(baseline)) if baseline else None
         for run in runs:
-            rows.append([group, f"`{run['name']}`", *metric_cells(means(run["rows"], in_group(run)), base)])
+            rows.append([group, f"`{run['name']}`", *metric_cells(means(run["rows"], in_group(run)),
+                                                                  baseline_means(baselines[run["name"]], in_group))])
     return f"## {title}\n\n" + table(["Group", "Run", *METRIC_HEADINGS], rows)
 
 
-def overall_section(runs, baseline, scope, title):
+def overall_section(runs, baselines, scope, title):
     rows = []
-    base = means(baseline["rows"], scope(baseline)) if baseline else None
     for run in runs:
-        rows.append([f"`{run['name']}`", *metric_cells(means(run["rows"], scope(run)), base),
+        baseline = baselines[run["name"]]
+        rows.append([f"`{run['name']}`", f"`{baseline['name']}`" if baseline else "-",
+                     *metric_cells(means(run["rows"], scope(run)), baseline_means(baseline, scope)),
                      f"{run.get('gaussians') or '-'}",
                      f"{run['wall_seconds'] / 3600:.2f} h" if "wall_seconds" in run else "-",
                      f"{run['memory']:.1f} GB" if run.get("memory") else "-"])
-    return f"## {title}\n\n" + table(["Run", *METRIC_HEADINGS, "Gaussians", "Wall time", "Peak memory"], rows)
+    return f"## {title}\n\n" + table(["Run", "Baseline", *METRIC_HEADINGS, "Gaussians", "Wall time",
+                                        "Peak memory"], rows)
 
 
-def seed_section(runs, scope):
+def seed_section(runs, baselines, scope):
     configurations = defaultdict(list)
     for run in runs:
         result = means(run["rows"], scope(run))
         if result:
-            configurations[re.sub(r"_seed\d+$", "", run["name"])].append(result)
-    rows = [[f"`{name}`", str(len(results)),
-             *(f"{np.mean([r[metric] for r in results]):.3f} ± {np.std([r[metric] for r in results]):.3f}"
-               for metric in METRICS)]
-            for name, results in configurations.items() if len(results) > 1]
+            configurations[SEED_SUFFIX.sub("", run["name"])].append(
+                (result, baseline_means(baselines[run["name"]], scope)))
+    rows = []
+    for name, seeds in configurations.items():
+        if len(seeds) < 2:
+            continue
+        deltas = {metric: [result[metric] - base[metric] for result, base in seeds if base]
+                  for metric in ("psnr", "lpips")}
+        rows.append([f"`{name}`", str(len(seeds)),
+                     *(f"{np.mean([result[metric] for result, _ in seeds]):.3f} ± "
+                       f"{np.std([result[metric] for result, _ in seeds], ddof=1):.3f}" for metric in METRICS),
+                     f"{np.mean(deltas['psnr']):+.3f}" if deltas["psnr"] else "-",
+                     " / ".join(f"{delta:+.3f}" for delta in deltas["psnr"]) or "-",
+                     f"{np.mean(deltas['lpips']):+.4f}" if deltas["lpips"] else "-"])
     if not rows:
         return ""
-    return "## Across seeds (held-out views)\n\n" + table(["Configuration", "Seeds", "PSNR", "SSIM", "LPIPS"], rows)
+    return ("## Across seeds (held-out views)\n\nMean ± sample standard deviation over seeds; Δ is the mean "
+            "change from each seed's own baseline.\n\n"
+            + table(["Configuration", "Seeds", "PSNR", "SSIM", "LPIPS", "ΔPSNR", "ΔPSNR per seed", "ΔLPIPS"], rows))
 
 
 def events_section(runs):
@@ -144,9 +174,10 @@ def events_section(runs):
         addition = [event for event in scored if event.get("addition_targets", {}).get("count")]
 
         def lift(selected, key):
-            ratios = [event[f"{key}_targets"]["mean_error_score"] / event[f"{key}_candidates_mean_error_score"]
-                      for event in selected if event[f"{key}_candidates_mean_error_score"] > 0]
-            return f"{statistics.mean(ratios):.2f}" if ratios else "-"
+            targets = [event[f"{key}_targets"] for event in selected]
+            ratios = [target["expected_error_score"] / target["mcmc_expected_error_score"]
+                      for target in targets if target.get("mcmc_expected_error_score")]
+            return f"{statistics.mean(ratios):.3f}" if ratios else "-"
 
         rows.append([
             f"`{run['name']}`", str(len(events)), str(len(events) - len(scored)),
@@ -159,14 +190,15 @@ def events_section(runs):
         ])
     if not rows:
         return ""
-    return ("## Refinement events\n\nTarget lift: mean error score of the sampled targets over that of "
-            "the candidates; above 1 means capacity went to higher-error Gaussians.\n\n"
+    return ("## Refinement events\n\nTarget lift: a parent's expected error score under the error-aware "
+            "draw over that under upstream MCMC's opacity draw; above 1 means capacity went to "
+            "higher-error Gaussians. Events logged before this reference was recorded show -.\n\n"
             + table(["Run", "Events", "Fallbacks", "Observed", "Scoring total", "Scoring / event",
                      "Relocation lift", "Addition lift", "Peak after event", "Peak raised by scoring"], rows))
 
 
 def build_report(runs, baseline_name, labels, faces, flights):
-    baseline = next((run for run in runs if run["name"] == baseline_name), None)
+    baselines = paired_baselines(runs, baseline_name)
     held_out_by_test_every = {}
 
     def never_trained(run):
@@ -176,13 +208,14 @@ def build_report(runs, baseline_name, labels, faces, flights):
 
     sections = [
         "# Error-aware MCMC sweep",
-        f"Deltas are against `{baseline_name}`" + ("" if baseline else " (not found)") + " on the same views.",
-        overall_section(runs, baseline, never_trained, "Held-out views"),
-        overall_section(runs, baseline, lambda run: list(run["rows"]), "Every evaluated view (some trained on)"),
-        seed_section(runs, never_trained),
-        grouped_section("Held-out views by observation distance", runs, baseline, labels, never_trained),
-        grouped_section("Held-out views by face", runs, baseline, faces, never_trained),
-        grouped_section("Held-out views by flight", runs, baseline, flights, never_trained),
+        f"Deltas are against the `{baseline_name}` run of the same seed, on the same views"
+        + ("." if any(baselines.values()) else f" (`{baseline_name}` not found)."),
+        overall_section(runs, baselines, never_trained, "Held-out views"),
+        overall_section(runs, baselines, lambda run: list(run["rows"]), "Every evaluated view (some trained on)"),
+        seed_section(runs, baselines, never_trained),
+        grouped_section("Held-out views by observation distance", runs, baselines, labels, never_trained),
+        grouped_section("Held-out views by face", runs, baselines, faces, never_trained),
+        grouped_section("Held-out views by flight", runs, baselines, flights, never_trained),
         events_section(runs),
     ]
     return "\n\n".join(section for section in sections if section) + "\n"

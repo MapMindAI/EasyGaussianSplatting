@@ -76,8 +76,8 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── pruning_test.py       # Pruning settings, masks, and retained rows.
 │   │   ├── pruning_gpu_test.py   # CUDA scoring, subdivision, and optimizer/scene state.
 │   │   ├── error_aware_mcmc.py   # MCMC targets drawn partly by rendering error (doc/error_aware_mcmc.md).
-│   │   ├── error_aware_mcmc_test.py # Settings, groups, view rotation, attribution, scores, and mixing.
-│   │   ├── error_aware_mcmc_gpu_test.py # Synthetic-scene scores, upstream parity, and a training smoke run.
+│   │   ├── error_aware_mcmc_test.py # Settings, groups, error maps, scores, and mixing.
+│   │   ├── error_aware_mcmc_gpu_test.py # Training-view attribution, upstream parity, and a training smoke run.
 │   │   ├── regularization.py     # Stop regularization after refinement; anisotropy penalty.
 │   │   ├── regularization_test.py # The step gate on both terms, and the anisotropy penalty.
 │   │   ├── split_ply.py          # Bisect a splat PLY into parts under 2 GiB and 15M Gaussians.

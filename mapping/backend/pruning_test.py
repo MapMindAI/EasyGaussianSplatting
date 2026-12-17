@@ -107,19 +107,3 @@ def test_training_mask_uses_nearest_resize_and_threshold(tmp_path):
     Image.fromarray(values).save(tmp_path / "masks/rig/face.jpg.png")
     mask = load_training_mask(tmp_path, "rig/face.jpg", (4, 4))
     np.testing.assert_array_equal(mask, np.repeat(np.repeat(values > 127, 2, axis=0), 2, axis=1))
-
-
-def test_compositing_weights_follow_front_to_back_transmittance():
-    torch = pytest.importorskip("torch")
-    from mapping.backend.pruning import compositing_weights
-
-    # Pixel (0, 0) holds Gaussians 0 then 1, pixel (1, 0) Gaussian 2 alone; each sits at its
-    # pixel's centre, so its alpha is its opacity (capped at 0.99).
-    means2d = torch.tensor([[0.5, 0.5], [0.5, 0.5], [1.5, 0.5]])
-    conics = torch.ones(3, 3)
-    opacities = torch.tensor([0.5, 0.4, 1.0])
-    weights = compositing_weights(torch.tensor([0, 1, 2]), torch.tensor([0, 0, 1]), 2,
-                                  means2d, conics, opacities)
-    torch.testing.assert_close(weights, torch.tensor([0.5, 0.5 * 0.4, 0.99]))
-    with pytest.raises(ValueError, match="grouped by pixel"):
-        compositing_weights(torch.tensor([2, 0]), torch.tensor([1, 0]), 2, means2d, conics, opacities)

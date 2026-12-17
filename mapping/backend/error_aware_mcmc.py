@@ -1,14 +1,15 @@
 """Error-aware MCMC: relocation and addition targets drawn partly by rendering error.
 
-See doc/error_aware_mcmc.md. Each refinement after the warm-up renders a few
-training views and spreads each valid pixel's RGB error over its contributors
-by alpha-compositing weight, into per-Gaussian sums that decay across events.
-The resulting score, shrunk toward the scene's mean where coverage is thin, is
-mixed into MCMC's opacity distribution.
+See doc/error_aware_mcmc.md. After every training step, the step's per-pixel
+error (RGB, plus an optional image-gradient term) is spread over the Gaussians
+that rendered it by alpha-compositing weight, into per-Gaussian sums that decay
+across refinements. At each refinement the resulting score, shrunk toward the
+scene's mean where coverage is thin, is mixed into MCMC's opacity distribution.
 """
 
 import json
 import time
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -18,8 +19,9 @@ from gsplat_server.proto import gsplat_pb2
 from mapping.backend.pruning import contributors, projection_rasterizer, validate_pruning_configuration
 
 EPSILON = 1e-8
-# Each region's index lists and compositing weights stay near 250 MB; denser regions are subdivided.
+# Each region's index lists stay near 100 MB; denser regions are subdivided.
 MAXIMUM_REGION_HITS = 4_000_000
+LUMINANCE = (0.299, 0.587, 0.114)
 # torch.quantile rejects inputs above 2**24 elements.
 MAXIMUM_QUANTILE_SAMPLES = 1_000_000
 DIAGNOSTIC_INTERVAL = 10_000
@@ -27,8 +29,8 @@ OBSERVATION_GROUPS_NAME = "observation_groups.txt"
 DEPTH_GROUPS = ("close", "medium", "far")
 UNOBSERVED_GROUP = "unobserved"
 MAXIMUM_GROUPS = 8
-SUMMARY_KEYS = ("step", "gaussians", "relocated", "added", "observed_fraction", "fallback",
-                "scoring_seconds", "mutation_seconds", "peak_after_event_gib")
+SUMMARY_KEYS = ("step", "gaussians", "relocated", "added", "attributed_views", "observed_fraction",
+                "fallback", "scoring_seconds", "mutation_seconds", "peak_after_event_gib")
 
 
 def error_aware_mcmc_active(parameters):
@@ -50,8 +52,8 @@ def validate_error_aware_mcmc(parameters):
         raise ValueError("error-aware MCMC needs mcmc_error_relocate or mcmc_error_add")
     if parameters.mcmc_error_warmup_iter < 0:
         raise ValueError("mcmc_error_warmup_iter must be nonnegative")
-    if parameters.mcmc_error_scoring_views < 1 or parameters.mcmc_error_scoring_resolution < 1:
-        raise ValueError("error-aware scoring views and resolution must be positive")
+    if not parameters.mcmc_error_detail_weight >= 0:
+        raise ValueError("mcmc_error_detail_weight must be nonnegative")
     if parameters.mcmc_prune_every:
         raise ValueError("error-aware MCMC cannot be combined with significance pruning yet")
 
@@ -60,6 +62,8 @@ def validate_error_aware_configuration(configuration, world_size):
     validate_pruning_configuration(configuration, world_size, "error-aware MCMC")
     if configuration.random_bkgd or configuration.post_processing is not None:
         raise ValueError("error-aware MCMC supports neither random_bkgd nor post_processing")
+    if configuration.batch_size != 1:
+        raise ValueError("error-aware MCMC requires batch_size 1")
 
 
 def depth_groups(median_depths):
@@ -106,56 +110,67 @@ def observation_groups(parser):
     return depth_groups(median_depths)
 
 
-class ScoringViews:
-    """Seeded, rotating draws of training items: uniform, or round-robin over groups."""
+def error_map(render, truth, valid, detail_weight):
+    """(per-pixel error, RGB error, detail error or None) of one view, each [H, W].
 
-    def __init__(self, groups, count, balanced, seed):
-        self.random = np.random.default_rng(seed)
-        self.count = min(count, len(groups))
-        if balanced:
-            self.pools = [np.flatnonzero(groups == group) for group in sorted(set(groups))]
-        else:
-            self.pools = [np.arange(len(groups))]
-        self.orders = [self.random.permutation(pool) for pool in self.pools]
-        self.positions = [0] * len(self.pools)
-        self.next_pool = 0
-
-    def draw(self, pool):
-        if self.positions[pool] == len(self.orders[pool]):
-            self.orders[pool] = self.random.permutation(self.pools[pool])
-            self.positions[pool] = 0
-        self.positions[pool] += 1
-        return int(self.orders[pool][self.positions[pool] - 1])
-
-    def next(self):
-        items = []
-        while len(items) < self.count:
-            pool = self.next_pool
-            self.next_pool = (self.next_pool + 1) % len(self.pools)
-            item = self.draw(pool)
-            # A pool smaller than the request wraps; its repeats are skipped.
-            if item not in items:
-                items.append(item)
-        return items
-
-
-def accumulate_errors(error_sum, coverage_sum, gaussian_ids, pixel_ids, weights, pixel_error, pixel_valid):
-    """Spread each valid pixel's error over its contributors by their compositing weights,
-    normalized to sum to 1 per pixel.
-
-    `pixel_ids` must hold every contributor of the pixels it names, so each
-    pixel's total is complete. Returns the contributors of valid pixels.
+    RGB error is mean_c |render - truth|. Detail error is the Sobel gradient
+    difference |Gx Δ| + |Gy Δ| of the luminance difference Δ, the gradient-vector
+    difference by linearity, kept only where the whole 3×3 neighbourhood is
+    valid and rescaled to the view's mean RGB error before `detail_weight`
+    weighs it in.
     """
     import torch
+    import torch.nn.functional as functional
 
-    keep = pixel_valid[pixel_ids] & (weights > 0)
-    gaussian_ids, pixel_ids, weights = gaussian_ids[keep], pixel_ids[keep], weights[keep]
-    if len(pixel_ids):
-        totals = torch.zeros(pixel_valid.numel(), device=weights.device).index_add_(0, pixel_ids, weights)
-        weights = weights / totals[pixel_ids]
-        error_sum.index_add_(0, gaussian_ids, weights * pixel_error[pixel_ids])
-        coverage_sum.index_add_(0, gaussian_ids, weights)
-    return gaussian_ids
+    difference = render - truth
+    rgb_error = difference.abs().mean(dim=-1)
+    if not detail_weight:
+        return rgb_error, rgb_error, None
+    luminance = difference @ torch.tensor(LUMINANCE, device=render.device, dtype=render.dtype)
+    sobel_x = torch.tensor([[-1.0, 0, 1], [-2, 0, 2], [-1, 0, 1]], device=render.device, dtype=render.dtype)
+    gradients = functional.conv2d(luminance[None, None], torch.stack([sobel_x, sobel_x.T])[:, None],
+                                  padding=1)[0]
+    # Erosion with the border invalid: a gradient needs all nine of its samples.
+    detail_valid = -functional.max_pool2d(-functional.pad(valid.float()[None, None], (1, 1, 1, 1)), 3,
+                                          stride=1)[0, 0] > 0
+    detail_error = gradients.abs().sum(dim=0) * detail_valid
+    scale = ((rgb_error * valid).sum() / valid.sum().clamp(min=1)) / (
+        detail_error.sum() / detail_valid.sum().clamp(min=1)).clamp(min=EPSILON)
+    detail_error = detail_error * scale
+    return rgb_error + detail_weight * detail_error, rgb_error, detail_error
+
+
+def attribute_errors(info, pixel_error, pixel_valid, error_sum, coverage_sum):
+    """Add each Gaussian's T·α-weighted error and T·α over one view's valid pixels to the sums.
+
+    Back-propagates the error map, zero where invalid, through a two-channel
+    render of the view's own projection (`info`, from training's rasterization
+    with one camera): d(Σ_p g_p·C_p)/dc_i = Σ_p g_p·w_ip, with w_ip the
+    compositing weight. Returns a boolean mask of the Gaussians with weight.
+    """
+    import torch
+    from gsplat.cuda._wrapper import rasterize_to_pixels
+
+    means2d = info["means2d"].detach()
+    channels = torch.ones(*means2d.shape[:-1], 2, device=means2d.device, requires_grad=True)
+    packed = info.get("gaussian_ids") is not None
+    with torch.enable_grad():
+        render, _ = rasterize_to_pixels(
+            means2d, info["conics"].detach(), channels, info["opacities"].detach(),
+            info["width"], info["height"], info["tile_size"], info["isect_offsets"], info["flatten_ids"],
+            packed=packed,
+        )
+        gradient = torch.stack([torch.where(pixel_valid, pixel_error, 0), pixel_valid.float()], dim=-1)
+        (weights,) = torch.autograd.grad(render, channels, grad_outputs=gradient.expand_as(render))
+    if packed:
+        error_sum.index_add_(0, info["gaussian_ids"], weights[:, 0])
+        coverage_sum.index_add_(0, info["gaussian_ids"], weights[:, 1])
+        seen = torch.zeros(len(error_sum), dtype=torch.bool, device=error_sum.device)
+        seen[info["gaussian_ids"][weights[:, 1] > 0]] = True
+        return seen
+    error_sum.add_(weights[0, :, 0])
+    coverage_sum.add_(weights[0, :, 1])
+    return weights[0, :, 1] > 0
 
 
 def sampled_quantiles(values, quantiles):
@@ -286,6 +301,15 @@ def added_count(strategy, count):
     return max(0, min(strategy.cap_max, int(1.05 * count)) - count)
 
 
+def expected_scores(opacity, weights, error_score):
+    """A parent's exact expected error score when drawn by opacity, as upstream MCMC does,
+    and when drawn by `weights`."""
+    def expected(draw):
+        return float((draw * error_score).sum() / draw.sum())
+
+    return {"mcmc_expected_error_score": expected(opacity), "expected_error_score": expected(weights)}
+
+
 def target_statistics(sampled_indices, error_score, opacity, group_bits, group_names):
     import torch
 
@@ -316,9 +340,10 @@ def save_rgb(path, image):
 
 
 class ErrorAwareRefinement:
-    """Takes over MCMCStrategy's _relocate_gs and _add_new_gs on one runner."""
+    """Accumulates each training step's error per Gaussian, and takes over MCMCStrategy's
+    _relocate_gs and _add_new_gs on one runner."""
 
-    def __init__(self, runner, parameters):
+    def __init__(self, runner, parameters, training_view):
         self.runner, self.parameters = runner, parameters
         self.strategy = runner.cfg.strategy
         dataset = runner.trainset
@@ -327,16 +352,19 @@ class ErrorAwareRefinement:
         self.group_names = sorted(set(self.groups))
         if len(self.group_names) > MAXIMUM_GROUPS:
             raise ValueError(f"error-aware MCMC supports at most {MAXIMUM_GROUPS} observation groups")
-        self.views = ScoringViews(self.groups, parameters.mcmc_error_scoring_views,
-                                  parameters.mcmc_error_balanced_views, parameters.random_seed)
+        # The current step's render, ground truth, mask, camera, and projection, from the trainer hooks.
+        self.training_view = training_view
         self.output_dir = Path(runner.cfg.result_dir) / "error_aware_mcmc"
         self.next_diagnostic_step = parameters.mcmc_error_warmup_iter
         self.step = None
         self.event = None
-        # Per-Gaussian error and coverage sums, decayed at each scored event and kept
-        # aligned with the rows through relocation and addition.
-        self.error_sum = self.coverage_sum = None
-        print("Error-aware MCMC scoring-view groups: " + ", ".join(
+        self.view = None
+        # Per-Gaussian error and coverage sums, and the observation groups that saw each,
+        # decayed at each scored event and kept aligned with the rows through relocation
+        # and addition.
+        self.error_sum = self.coverage_sum = self.group_bits = None
+        self.attributed = defaultdict(int)
+        print("Error-aware MCMC observation groups: " + ", ".join(
             f"{name} {int((self.groups == name).sum())}" for name in self.group_names), flush=True)
 
     def image_name(self, item):
@@ -355,10 +383,13 @@ class ErrorAwareRefinement:
         def step_post_backward(strategy, params, optimizers, state, step, info, lr, scene=None):
             refinement.step = step
             try:
+                if refinement.attributing(step):
+                    refinement.attribute(params, info)
                 base.step_post_backward(strategy, params=params, optimizers=optimizers, state=state,
                                         step=step, info=info, lr=lr, scene=scene)
             finally:
-                refinement.event = None
+                refinement.event = refinement.view = None
+                refinement.training_view.clear()
 
         strategy.__class__ = type(base.__name__, (base,), {
             "__module__": base.__module__, "__qualname__": base.__qualname__,
@@ -367,127 +398,99 @@ class ErrorAwareRefinement:
             "_add_new_gs": lambda strategy, *args, **kwargs: refinement.add_new_gs(*args, **kwargs),
         })
 
-    def scoring_input(self, item):
-        """(ground truth [H, W, 3] in [0, 1], camera-to-world [1, 4, 4], intrinsics [1, 3, 3],
-        valid pixels [H, W]) at the scoring resolution."""
-        import torch
-        import torch.nn.functional as functional
+    def attributing(self, step):
+        # Plain MCMC's mutations before the warm-up clear the sums, so only the last interval counts.
+        return (self.parameters.mcmc_error_warmup_iter - self.strategy.refine_every
+                <= step < self.strategy.refine_stop_iter)
 
-        runner, device = self.runner, self.runner.device
-        dataset = runner.trainset
-        data = dataset[item]
-        if getattr(dataset, "encoded_images", None) is not None:
-            import torchvision
-            image = torchvision.io.decode_jpeg(dataset.encoded_images[item],
-                                               mode=torchvision.io.ImageReadMode.RGB, device=device)
-            image = image.permute(1, 2, 0)
-        else:
-            image = data["image"]
-        truth = image.to(device).float() / 255.0
-        height, width = truth.shape[:2]
-        valid = data["mask"].to(device) if "mask" in data else torch.ones(height, width, dtype=torch.bool,
-                                                                         device=device)
-        intrinsics = data["K"].to(device)[None]
-        camera_to_world = data["camtoworld"].to(device)[None]
-        if runner.cfg.pose_opt:
-            camera_to_world = runner.pose_adjust(camera_to_world, torch.tensor([item], device=device))
-        factor = min(1.0, self.parameters.mcmc_error_scoring_resolution / max(width, height))
-        if factor < 1:
-            size = (max(1, round(height * factor)), max(1, round(width * factor)))
-            truth = functional.interpolate(truth.permute(2, 0, 1)[None], size=size,
-                                           mode="area")[0].permute(1, 2, 0)
-            # Only pixels whose whole footprint is valid stay valid.
-            valid = functional.interpolate(valid.float()[None, None], size=size, mode="area")[0, 0] >= 1
-            intrinsics = intrinsics.clone()
-            intrinsics[:, 0] *= size[1] / width
-            intrinsics[:, 1] *= size[0] / height
-        return truth, camera_to_world, intrinsics, valid
-
-    def score(self, params):
+    def attribute(self, params, info):
         import torch
 
-        runner, configuration = self.runner, self.runner.cfg
-        device = params["means"].device
+        view = self.training_view
+        if view.get("info") is not info or "render" not in view:
+            raise RuntimeError("error-aware MCMC did not capture this training step's render")
         count = len(params["means"])
+        device = params["means"].device
         if self.error_sum is None:
             self.error_sum = torch.zeros(count, device=device)
             self.coverage_sum = torch.zeros(count, device=device)
+            self.group_bits = torch.zeros(count, dtype=torch.uint8, device=device)
         if len(self.error_sum) != count:
             raise RuntimeError("error-aware MCMC sums no longer match the Gaussians")
+        with torch.no_grad():
+            render, truth = view["render"], view["truth"]
+            valid = (view["masks"][0] if view["masks"] is not None
+                     else torch.ones(render.shape[:2], dtype=torch.bool, device=device))
+            error, rgb_error, detail_error = error_map(render, truth, valid,
+                                                       self.parameters.mcmc_error_detail_weight)
+            valid = valid & torch.isfinite(error)
+            seen = attribute_errors(info, error, valid, self.error_sum, self.coverage_sum)
+            item = int(view["image_ids"][0])
+            group = self.groups[item]
+            self.group_bits.bitwise_or_(seen.to(torch.uint8) << self.group_names.index(group))
+        self.attributed[group] += 1
+        self.view = dict(item=item, truth=truth, render=render, valid=valid, error=error, rgb_error=rgb_error,
+                         detail_error=detail_error, camera_to_world=view["camtoworlds"], intrinsics=view["Ks"])
+
+    def reset(self):
+        self.error_sum = self.coverage_sum = self.group_bits = None
+        self.attributed.clear()
+
+    def score(self, params):
+        if self.error_sum is None:
+            return None, {"observed": 0, "observed_fraction": 0.0, "fallback": "no attributed training views"}, None
+        if len(self.error_sum) != len(params["means"]):
+            raise RuntimeError("error-aware MCMC sums no longer match the Gaussians")
+        score, statistics = error_scores(self.error_sum, self.coverage_sum, self.parameters.mcmc_error_coverage_tau)
         self.error_sum.mul_(self.parameters.mcmc_error_decay)
         self.coverage_sum.mul_(self.parameters.mcmc_error_decay)
-        group_bits = torch.zeros(count, dtype=torch.uint8, device=device)
-        sh_degree = min(self.step // configuration.sh_degree_interval, configuration.sh_degree)
-        rasterize = projection_rasterizer(params, configuration)
-        items = self.views.next()
+        statistics.update(attributed_views=sum(self.attributed.values()),
+                          attributed_by_group=dict(sorted(self.attributed.items())))
+        self.attributed.clear()
         diagnostic = None
-        for item in items:
-            truth, camera_to_world, intrinsics, valid = self.scoring_input(item)
-            height, width = truth.shape[:2]
-            render, _, metadata = runner.rasterize_splats(
-                camtoworlds=camera_to_world, Ks=intrinsics, width=width, height=height,
-                sh_degree=sh_degree, near_plane=configuration.near_plane,
-                far_plane=configuration.far_plane, image_ids=torch.tensor([item], device=device),
-                render_mode="RGB",
-            )
-            render = render[0, ..., :3]
-            pixel_error = (render - truth).abs().mean(dim=-1).reshape(-1)
-            pixel_valid = valid.reshape(-1) & torch.isfinite(pixel_error)
-            bit = 1 << self.group_names.index(self.groups[item])
-            diagnosing = diagnostic is None and self.step >= self.next_diagnostic_step
-            contributor_counts = torch.zeros(height * width, dtype=torch.int64, device=device) \
-                if diagnosing else None
-            view_matrix = torch.linalg.inv(camera_to_world)
-            regions = contributors(rasterize, view_matrix, intrinsics, width, height, metadata=metadata,
-                                   maximum_hits=MAXIMUM_REGION_HITS, blend_weights=True)
-            # The generator alone holds the view's projection, so subdividing can free it.
-            del metadata
-            for gaussian_ids, pixel_ids, weights in regions:
-                seen = accumulate_errors(self.error_sum, self.coverage_sum, gaussian_ids, pixel_ids, weights,
-                                         pixel_error, pixel_valid)
-                group_bits[seen] |= bit
-                if diagnosing:
-                    contributor_counts.add_(torch.bincount(pixel_ids, minlength=height * width))
-            if diagnosing:
-                diagnostic = dict(name=self.image_name(item), truth=truth, render=render,
-                                  error=(pixel_error * pixel_valid).reshape(height, width),
-                                  counts=contributor_counts.reshape(height, width),
-                                  view_matrix=view_matrix, intrinsics=intrinsics)
-        score, statistics = error_scores(self.error_sum, self.coverage_sum, self.parameters.mcmc_error_coverage_tau)
-        statistics.update(event_observed_fraction=float((group_bits > 0).float().mean()),
-                          scoring_views=[self.image_name(item) for item in items],
-                          scoring_groups=[self.groups[item] for item in items])
-        if diagnostic is not None:
+        if self.view is not None and self.step >= self.next_diagnostic_step:
             self.next_diagnostic_step = self.step + DIAGNOSTIC_INTERVAL
-            self.save_scoring_diagnostic(diagnostic, score, rasterize)
-        return score, group_bits, statistics, diagnostic
+            diagnostic = self.save_scoring_diagnostic(params, score)
+        return score, statistics, diagnostic
 
-    def save_scoring_diagnostic(self, diagnostic, score, rasterize):
+    def contributor_counts(self, params, view_matrix, intrinsics, width, height):
         import torch
 
-        self.output_dir.mkdir(parents=True, exist_ok=True)
-        prefix = self.output_dir / f"step{self.step:06d}"
-        save_rgb(f"{prefix}_ground_truth.png", diagnostic["truth"])
-        save_rgb(f"{prefix}_render.png", diagnostic["render"])
-        save_heatmap(f"{prefix}_rgb_residual.png", diagnostic["error"],
-                     torch.quantile(diagnostic["error"].reshape(-1)[::7], 0.99).item())
-        if score is not None:
-            height, width = diagnostic["error"].shape
-            image, _ = rasterize(diagnostic["view_matrix"], diagnostic["intrinsics"], width, height,
-                                 colors=score[:, None].expand(-1, 3).contiguous())
-            save_heatmap(f"{prefix}_error_score.png", image[0, ..., 0], 1.0)
-
-    def save_density_diagnostic(self, diagnostic, params):
-        import torch
-
-        height, width = diagnostic["counts"].shape
         counts = torch.zeros(height * width, dtype=torch.int64, device=params["means"].device)
         rasterize = projection_rasterizer(params, self.runner.cfg)
-        for _, pixel_ids in contributors(rasterize, diagnostic["view_matrix"], diagnostic["intrinsics"],
-                                         width, height, maximum_hits=MAXIMUM_REGION_HITS):
+        for _, pixel_ids in contributors(rasterize, view_matrix, intrinsics, width, height,
+                                         maximum_hits=MAXIMUM_REGION_HITS):
             counts.add_(torch.bincount(pixel_ids, minlength=height * width))
-        counts = counts.reshape(height, width)
-        maximum = float(torch.maximum(counts.max(), diagnostic["counts"].max()))
+        return counts.reshape(height, width)
+
+    def save_scoring_diagnostic(self, params, score):
+        """The step's view, its error maps, and its scores; returns what the density diagnostic needs."""
+        import torch
+
+        view = self.view
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        prefix = self.output_dir / f"step{self.step:06d}"
+        height, width = view["error"].shape
+        view_matrix = torch.linalg.inv(view["camera_to_world"])
+        save_rgb(f"{prefix}_ground_truth.png", view["truth"])
+        save_rgb(f"{prefix}_render.png", view["render"])
+        maps = {"rgb_error": view["rgb_error"]}
+        if view["detail_error"] is not None:
+            maps.update(detail_error=view["detail_error"], error=view["error"])
+        for name, values in maps.items():
+            values = values * view["valid"]
+            save_heatmap(f"{prefix}_{name}.png", values, torch.quantile(values.reshape(-1)[::7], 0.99).item())
+        if score is not None:
+            image, _ = projection_rasterizer(params, self.runner.cfg)(
+                view_matrix, view["intrinsics"], width, height, colors=score[:, None].expand(-1, 3).contiguous())
+            save_heatmap(f"{prefix}_error_score.png", image[0, ..., 0], 1.0)
+        return dict(name=self.image_name(view["item"]), view_matrix=view_matrix, intrinsics=view["intrinsics"],
+                    counts=self.contributor_counts(params, view_matrix, view["intrinsics"], width, height))
+
+    def save_density_diagnostic(self, diagnostic, params):
+        height, width = diagnostic["counts"].shape
+        counts = self.contributor_counts(params, diagnostic["view_matrix"], diagnostic["intrinsics"], width, height)
+        maximum = float(max(counts.max(), diagnostic["counts"].max()))
         prefix = self.output_dir / f"step{self.step:06d}"
         save_heatmap(f"{prefix}_contributors_before.png", diagnostic["counts"], maximum)
         save_heatmap(f"{prefix}_contributors_after.png", counts, maximum)
@@ -497,17 +500,16 @@ class ErrorAwareRefinement:
                 "diagnostic_contributor_scale": maximum}
 
     def forget(self, rows, count=None):
-        """Drop the sums of rows whose Gaussians changed, and extend them to `count` rows."""
+        """Clear the sums of `rows`, then pad them with zeros to `count` rows."""
         import torch
 
         if self.error_sum is None:
             return
-        self.error_sum[rows] = 0
-        self.coverage_sum[rows] = 0
-        if count is not None and count > len(self.error_sum):
-            padding = torch.zeros(count - len(self.error_sum), device=self.error_sum.device)
-            self.error_sum = torch.cat([self.error_sum, padding])
-            self.coverage_sum = torch.cat([self.coverage_sum, padding])
+        for name in ("error_sum", "coverage_sum", "group_bits"):
+            values = getattr(self, name)
+            values[rows] = 0
+            if count is not None and count > len(values):
+                setattr(self, name, torch.cat([values, values.new_zeros(count - len(values))]))
 
     def relocate_gs(self, params, optimizers, binoms, scene=None):
         # After the warm-up every mutation goes through the ports, which match upstream with
@@ -515,19 +517,20 @@ class ErrorAwareRefinement:
         import torch
 
         if self.step < self.parameters.mcmc_error_warmup_iter:
+            self.reset()
             return self.original_relocate(params, optimizers, binoms, scene=scene)
         with torch.no_grad():
             opacity = torch.sigmoid(params["opacities"].flatten())
             dead_mask = opacity <= self.strategy.min_opacity
             dead_count = int(dead_mask.sum())
             count = len(params["means"])
-            score = group_bits = record = diagnostic = None
+            score = record = diagnostic = None
             if ((self.parameters.mcmc_error_relocate and dead_count)
                     or (self.parameters.mcmc_error_add and added_count(self.strategy, count))):
                 memory_before = torch.cuda.memory_allocated() / 2**30
                 peak_before = torch.cuda.max_memory_allocated() / 2**30
                 start = time.monotonic()
-                score, group_bits, statistics, diagnostic = self.score(params)
+                score, statistics, diagnostic = self.score(params)
                 torch.cuda.synchronize()
                 record = {
                     "step": self.step, "gaussians": count, "relocated": 0, **statistics,
@@ -539,8 +542,7 @@ class ErrorAwareRefinement:
                 }
                 if score is None:
                     print(f"Error-aware MCMC at step {self.step}: {record['fallback']}; plain MCMC", flush=True)
-            self.event = {"score": score, "group_bits": group_bits, "record": record,
-                          "diagnostic": diagnostic, "start": time.monotonic()}
+            self.event = {"score": score, "record": record, "diagnostic": diagnostic, "start": time.monotonic()}
             if not dead_count or dead_count == count:
                 return 0
             alive = ~dead_mask
@@ -550,24 +552,23 @@ class ErrorAwareRefinement:
                        if alive_score is not None and self.parameters.mcmc_error_relocate else alive_opacity)
             dead_indices, sampled_indices = relocate(params, optimizers, dead_mask, binoms,
                                                      self.strategy.min_opacity, weights, scene=scene)
-            self.forget(torch.cat([dead_indices, sampled_indices]))
             if record is not None:
                 record["relocated"] = dead_count
-                record["relocation_targets"] = target_statistics(sampled_indices, score, opacity, group_bits,
-                                                                  self.group_names)
+                record["relocation_targets"] = self.target_statistics(sampled_indices, score, opacity)
                 if alive_score is not None:
-                    record["relocation_candidates_mean_error_score"] = float(alive_score.mean())
+                    record["relocation_targets"].update(expected_scores(alive_opacity, weights, alive_score))
+            self.forget(torch.cat([dead_indices, sampled_indices]))
             if score is not None:
                 # The moved rows and their changed parents are unknown again for the addition.
                 score[dead_indices] = record["prior_score"]
                 score[sampled_indices] = record["prior_score"]
-                group_bits[dead_indices] = 0
             return dead_count
 
     def add_new_gs(self, params, optimizers, binoms, scene=None):
         import torch
 
         if self.step < self.parameters.mcmc_error_warmup_iter:
+            self.reset()
             return self.original_add(params, optimizers, binoms, scene=scene)
         with torch.no_grad():
             event = self.event
@@ -579,12 +580,11 @@ class ErrorAwareRefinement:
                            if score is not None and self.parameters.mcmc_error_add else opacity)
                 sampled_indices = sample_add(params, optimizers, add_count, binoms,
                                              self.strategy.min_opacity, weights, scene=scene)
-                self.forget(sampled_indices, len(params["means"]))
                 if record is not None:
-                    record["addition_targets"] = target_statistics(sampled_indices, score, opacity,
-                                                                   event["group_bits"], self.group_names)
+                    record["addition_targets"] = self.target_statistics(sampled_indices, score, opacity)
                     if score is not None:
-                        record["addition_candidates_mean_error_score"] = float(score.mean())
+                        record["addition_targets"].update(expected_scores(opacity, weights, score))
+                self.forget(sampled_indices, len(params["means"]))
             if record is None:
                 return add_count
             record["added"] = add_count
@@ -592,10 +592,17 @@ class ErrorAwareRefinement:
             record["mutation_seconds"] = round(time.monotonic() - event["start"], 3)
             record["peak_after_event_gib"] = round(torch.cuda.max_memory_allocated() / 2**30, 3)
             if event["diagnostic"] is not None:
-                del event["score"], event["group_bits"], score
+                del event["score"], score
                 record.update(self.save_density_diagnostic(event["diagnostic"], params))
             self.write(record)
             return add_count
+
+    def target_statistics(self, sampled_indices, score, opacity):
+        import torch
+
+        group_bits = (self.group_bits if self.group_bits is not None
+                      else torch.zeros(len(opacity), dtype=torch.uint8, device=opacity.device))
+        return target_statistics(sampled_indices, score, opacity, group_bits, self.group_names)
 
     def write(self, record):
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -607,12 +614,31 @@ class ErrorAwareRefinement:
 
 
 def attach_error_aware_mcmc(trainer, parameters):
+    """Hooks simple_trainer's module: the training render and its ground truth are captured
+    from Runner.rasterize_splats and ssim_loss, the only loss that sees both whole."""
     runner_class = trainer["Runner"]
     original_init = runner_class.__init__
+    original_rasterize = runner_class.rasterize_splats
+    original_ssim_loss = trainer["ssim_loss"]
+    training_view = {}
+
+    def rasterize_splats(self, *args, **kwargs):
+        result = original_rasterize(self, *args, **kwargs)
+        training_view.clear()
+        training_view.update(info=result[2], masks=kwargs.get("masks"), camtoworlds=kwargs.get("camtoworlds"),
+                             Ks=kwargs.get("Ks"), image_ids=kwargs.get("image_ids"))
+        return result
+
+    def ssim_loss(render, truth, *args, **kwargs):
+        # [1, 3, H, W], masked pixels zeroed in both.
+        training_view.update(render=render.detach()[0].permute(1, 2, 0), truth=truth.detach()[0].permute(1, 2, 0))
+        return original_ssim_loss(render, truth, *args, **kwargs)
 
     def __init__(self, *args, **kwargs):
         original_init(self, *args, **kwargs)
         validate_error_aware_configuration(self.cfg, self.world_size)
-        ErrorAwareRefinement(self, parameters).attach()
+        ErrorAwareRefinement(self, parameters, training_view).attach()
 
     runner_class.__init__ = __init__
+    runner_class.rasterize_splats = rasterize_splats
+    trainer["ssim_loss"] = ssim_loss

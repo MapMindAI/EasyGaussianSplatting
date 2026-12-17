@@ -48,19 +48,28 @@ def write_run(sweep, name, psnr, test_every=2, events=None):
     return read_run(run, 1)
 
 
-def test_report_compares_held_out_groups_against_the_baseline(tmp_path):
+def test_report_compares_each_run_with_its_seed_baseline(tmp_path):
     event = {"observed_fraction": 0.5, "scoring_seconds": 2.0, "peak_before_gib": 1.0,
              "peak_after_scoring_gib": 1.25, "peak_after_event_gib": 1.5,
-             "relocation_targets": {"count": 3, "mean_error_score": 0.6},
-             "relocation_candidates_mean_error_score": 0.3}
-    runs = [write_run(tmp_path, "E0_baseline", 20), write_run(tmp_path, "E4_both_mix_0.5", 21, events=[event]),
-            write_run(tmp_path, "E4_both_mix_0.5_seed43", 22)]
+             "relocation_targets": {"count": 3, "mean_error_score": 0.6, "expected_error_score": 0.55,
+                                    "mcmc_expected_error_score": 0.5}}
+    old_event = {**event, "relocation_targets": {"count": 3, "mean_error_score": 0.6}}
+    runs = [write_run(tmp_path, "E0_baseline", 20), write_run(tmp_path, "E0_baseline_seed43", 20.5),
+            write_run(tmp_path, "E4_both_mix_0.5", 21, events=[event]),
+            write_run(tmp_path, "E4_both_mix_0.5_seed43", 22, events=[old_event]),
+            write_run(tmp_path, "E4_both_mix_0.5_seed44", 23)]
     labels = {f"front/{index}.jpg": "close" if index < 2 else "far" for index in range(4)}
     faces = {name: "front" for name in labels}
     report = build_report(runs, "E0_baseline", labels, faces, faces)
     # Held out at test_every 2: front/0 (close) and front/2 (far).
-    assert "| `E4_both_mix_0.5` | 2 | 22.00 | +1.000 | 0.8000 | 0.2000 | +0.000 | 10 | 1.00 h | 1.5 GB |" in report
-    assert "| close | `E4_both_mix_0.5` | 1 | 21.00 | +1.000 |" in report
+    assert ("| `E4_both_mix_0.5` | `E0_baseline` | 2 | 22.00 | +1.000 | 0.8000 | 0.2000 | +0.000 | 10 | 1.00 h "
+            "| 1.5 GB |") in report
+    assert "| `E4_both_mix_0.5_seed43` | `E0_baseline_seed43` | 2 | 23.00 | +1.500 |" in report
+    # No seed-44 baseline: the default seed's.
+    assert "| `E4_both_mix_0.5_seed44` | `E0_baseline` | 2 | 24.00 | +3.000 |" in report
+    assert "| close | `E4_both_mix_0.5_seed43` | 1 | 22.00 | +1.500 |" in report
     assert "| far | `E4_both_mix_0.5` | 1 | 23.00 | +1.000 |" in report
-    assert "| `E4_both_mix_0.5` | 2 | 22.500 ± 0.500 |" in report
-    assert "| `E4_both_mix_0.5` | 1 | 0 | 0.50 | 0.0 min | 2.00 s | 2.00 | - | 1.50 GiB | 0.25 GiB |" in report
+    assert ("| `E4_both_mix_0.5` | 3 | 23.000 ± 1.000 | 0.800 ± 0.000 | 0.200 ± 0.000 | +1.833 "
+            "| +1.000 / +1.500 / +3.000 | +0.0000 |") in report
+    assert "| `E4_both_mix_0.5` | 1 | 0 | 0.50 | 0.0 min | 2.00 s | 1.100 | - | 1.50 GiB | 0.25 GiB |" in report
+    assert "| `E4_both_mix_0.5_seed43` | 1 | 0 | 0.50 | 0.0 min | 2.00 s | - | - |" in report

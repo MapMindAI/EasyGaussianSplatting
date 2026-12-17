@@ -7,10 +7,8 @@ import pytest
 from gsplat_server.parameters import load_default_parameters, load_parameters, parameters_to_complete_text
 from gsplat_server.proto import gsplat_pb2
 from mapping.backend.error_aware_mcmc import (
-    DEPTH_GROUPS,
     ErrorAwareRefinement,
     UNOBSERVED_GROUP,
-    ScoringViews,
     depth_groups,
     error_aware_mcmc_active,
     observation_groups,
@@ -49,8 +47,7 @@ def test_error_aware_settings_survive_parameter_loading(tmp_path):
     assert error_aware_mcmc_active(loaded)
     assert not loaded.mcmc_error_relocate and loaded.mcmc_error_add
     assert loaded.mcmc_error_mix == pytest.approx(0.25)
-    assert (loaded.mcmc_error_warmup_iter, loaded.mcmc_error_scoring_views,
-            loaded.mcmc_error_scoring_resolution) == (1000, 4, 768)
+    assert loaded.mcmc_error_warmup_iter == 1000 and loaded.mcmc_error_detail_weight == 0
     assert loaded.mcmc_error_coverage_tau == pytest.approx(8)
     assert loaded.mcmc_error_decay == pytest.approx(0.9)
 
@@ -60,7 +57,7 @@ def test_error_aware_settings_survive_parameter_loading(tmp_path):
     ("mcmc_error_mix", -0.1), ("mcmc_error_mix", 1.1), ("mcmc_error_mix", float("nan")),
     ("mcmc_error_coverage_tau", 0), ("mcmc_error_warmup_iter", -1),
     ("mcmc_error_decay", -0.1), ("mcmc_error_decay", 1.5),
-    ("mcmc_error_scoring_views", 0), ("mcmc_error_scoring_resolution", 0),
+    ("mcmc_error_detail_weight", -0.5), ("mcmc_error_detail_weight", float("nan")),
     ("mcmc_prune_every", 1000),
 ])
 def test_invalid_error_aware_parameters_are_rejected(field, value):
@@ -79,12 +76,12 @@ def test_error_aware_mcmc_needs_relocation_or_addition():
 
 @pytest.mark.parametrize("change", [
     {"patch_size": 256}, {"camera_model": "fisheye"}, {"with_ut": True},
-    {"random_bkgd": True}, {"post_processing": "bilateral_grid"},
+    {"random_bkgd": True}, {"post_processing": "bilateral_grid"}, {"batch_size": 2},
 ])
 def test_unsupported_training_modes_are_rejected(change):
     configuration = SimpleNamespace(**{
         "patch_size": None, "with_eval3d": False, "with_ut": False, "camera_model": "pinhole",
-        "random_bkgd": False, "post_processing": None, **change,
+        "random_bkgd": False, "post_processing": None, "batch_size": 1, **change,
     })
     with pytest.raises(ValueError):
         validate_error_aware_configuration(configuration, 1)
@@ -116,39 +113,36 @@ def test_observation_group_manifest_overrides_geometry(tmp_path):
     assert observation_groups(parser).tolist() == ["flight_a", "unlisted", "flight_b"]
 
 
-def test_uniform_scoring_views_rotate_through_every_item_before_repeating():
-    views = ScoringViews(np.array(["close"] * 10, dtype=object), 4, balanced=False, seed=0)
-    first = views.next() + views.next()
-    assert len(set(first)) == 8
-    again = ScoringViews(np.array(["close"] * 10, dtype=object), 4, balanced=False, seed=0)
-    assert again.next() + again.next() == first
-    assert ScoringViews(np.array(["close"] * 3, dtype=object), 4, False, 0).count == 3
-
-
-def test_balanced_scoring_views_draw_from_each_group():
-    groups = np.array(list(DEPTH_GROUPS) * 2 + ["far"] * 20, dtype=object)
-    views = ScoringViews(groups, 3, balanced=True, seed=1)
-    for _ in range(4):
-        assert sorted(groups[views.next()]) == sorted(DEPTH_GROUPS)
-
-
-def test_attribution_follows_normalized_compositing_weights_and_skips_masks():
+def test_rgb_error_alone_without_a_detail_weight():
     torch = pytest.importorskip("torch")
-    from mapping.backend.error_aware_mcmc import accumulate_errors
+    from mapping.backend.error_aware_mcmc import error_map
 
-    # Gaussian 0 covers pixels 0-3 alone, faintly; Gaussian 1 covers pixel 4 alone;
-    # Gaussians 2 and 3 share pixel 5 at 0.9 and 0.1; Gaussian 4 only a masked pixel 6.
-    gaussian_ids = torch.tensor([0, 0, 0, 0, 1, 2, 3, 4])
-    pixel_ids = torch.tensor([0, 1, 2, 3, 4, 5, 5, 6])
-    weights = torch.tensor([0.2, 0.2, 0.2, 0.2, 0.6, 0.9, 0.1, 1.0])
-    pixel_error = torch.tensor([0.5, 0.5, 0.5, 0.5, 0.5, 0.8, 0.8, 1.0])
-    valid = torch.tensor([True] * 6 + [False])
-    error_sum, coverage_sum = torch.zeros(6), torch.zeros(6)
-    seen = accumulate_errors(error_sum, coverage_sum, gaussian_ids, pixel_ids, weights, pixel_error, valid)
-    assert 4 not in seen.tolist()
-    torch.testing.assert_close(coverage_sum, torch.tensor([4, 1, 0.9, 0.1, 0, 0]))
-    torch.testing.assert_close(error_sum[:4], torch.tensor([2.0, 0.5, 0.72, 0.08]))
-    assert error_sum[4] == error_sum[5] == 0
+    render = torch.zeros(4, 4, 3)
+    truth = torch.zeros(4, 4, 3)
+    truth[..., 0] = 0.3
+    error, rgb_error, detail_error = error_map(render, truth, torch.ones(4, 4, dtype=torch.bool), 0)
+    torch.testing.assert_close(error, torch.full((4, 4), 0.1))
+    assert rgb_error is error and detail_error is None
+
+
+def test_detail_error_marks_missing_edges_away_from_invalid_neighbourhoods():
+    torch = pytest.importorskip("torch")
+    from mapping.backend.error_aware_mcmc import error_map
+
+    # A vertical edge the render lacks, a uniform colour offset everywhere, and a masked last row.
+    truth = torch.full((8, 8, 3), 0.2)
+    truth[:, 4:] = 0.8
+    render = torch.full((8, 8, 3), 0.25)
+    valid = torch.ones(8, 8, dtype=torch.bool)
+    valid[7] = False
+    error, rgb_error, detail_error = error_map(render, truth, valid, 0.5)
+    # Detail appears only beside the edge, inside the image and off the mask's neighbourhood.
+    assert (detail_error[1:6, 3:5] > 0).all()
+    assert (detail_error[:, :3] == 0).all() and (detail_error[:, 5:] == 0).all()
+    assert (detail_error[0] == 0).all() and (detail_error[6:] == 0).all()
+    # Rescaled to the view's mean RGB error over their own valid pixels.
+    assert detail_error[1:6, 1:7].mean() == pytest.approx(float(rgb_error[valid].mean()), rel=1e-5)
+    torch.testing.assert_close(error, rgb_error + 0.5 * detail_error)
 
 
 def test_error_scores_normalize_by_p95_and_weigh_reliability():
@@ -199,9 +193,26 @@ def test_target_weights_mix_opacity_and_error_distributions():
     assert target_weights(opacity, torch.zeros(4), 0.5) is opacity
 
 
+def test_expected_scores_reference_the_opacity_draw():
+    torch = pytest.importorskip("torch")
+    from mapping.backend.error_aware_mcmc import expected_scores, target_weights
+
+    opacity = torch.tensor([0.1, 0.9])
+    score = torch.tensor([1.0, 0.0])
+    # The unweighted mean is 0.5; upstream MCMC draws the first only 10 % of the time.
+    expected = expected_scores(opacity, opacity, score)
+    assert expected["mcmc_expected_error_score"] == pytest.approx(0.1)
+    assert expected["expected_error_score"] == pytest.approx(0.1)
+    # Half the draws by opacity·score, which only the first has: 0.5 · 0.1 + 0.5 · 1.
+    mixed = expected_scores(opacity, target_weights(opacity, score, 0.5), score)
+    assert mixed["expected_error_score"] == pytest.approx(0.55)
+
+
 @dataclass
 class StandInStrategy:
     cap_max: int = 10
+    refine_every: int = 100
+    refine_stop_iter: int = 0
 
     def step_post_backward(self, params, optimizers, state, step, info, lr, scene=None):
         self._relocate_gs(params)
@@ -220,6 +231,8 @@ def test_attach_redirects_refinement_and_keeps_the_dumped_config():
     dumped = yaml.dump({"strategy": strategy})
     refinement = ErrorAwareRefinement.__new__(ErrorAwareRefinement)
     refinement.strategy = strategy
+    refinement.parameters = enabled_parameters()
+    refinement.training_view = {"info": {}}
     calls = []
     refinement.relocate_gs = lambda params: calls.append(("relocate", refinement.step))
     refinement.add_new_gs = lambda params: calls.append(("add", refinement.step))
@@ -230,7 +243,7 @@ def test_attach_redirects_refinement_and_keeps_the_dumped_config():
     assert yaml.dump({"strategy": strategy}) == dumped
     strategy.step_post_backward({}, {}, {}, 7, {}, 0.1)
     assert calls == [("relocate", 7), ("add", 7)]
-    assert refinement.event is None
+    assert refinement.event is None and refinement.training_view == {}
     assert refinement.original_relocate({}) == "upstream relocate"
 
 
@@ -239,6 +252,8 @@ def test_forgetting_clears_changed_rows_and_extends_to_added_ones():
     refinement = ErrorAwareRefinement.__new__(ErrorAwareRefinement)
     refinement.error_sum = torch.tensor([1.0, 2.0, 3.0])
     refinement.coverage_sum = torch.tensor([4.0, 5.0, 6.0])
+    refinement.group_bits = torch.tensor([1, 3, 2], dtype=torch.uint8)
     refinement.forget(torch.tensor([1]), count=5)
     torch.testing.assert_close(refinement.error_sum, torch.tensor([1.0, 0, 3, 0, 0]))
     torch.testing.assert_close(refinement.coverage_sum, torch.tensor([4.0, 0, 6, 0, 0]))
+    assert refinement.group_bits.tolist() == [1, 0, 2, 0, 0]

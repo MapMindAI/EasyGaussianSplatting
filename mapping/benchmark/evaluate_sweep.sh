@@ -64,11 +64,12 @@ for run_dir in "${RUN_DIRS[@]}"; do
 
   echo "=== ${name}"
   mkdir -p "${output_dir}"
-  # Older runs' configs use the names of since-renamed JobParameters fields.
+  # Older runs' configs use the names of since-renamed or removed JobParameters fields.
   printf '%s\n\ntest_every: %s\n' \
     "$(sed -e 's/^depth_lambda:/depth_lambda_begin:/' \
            -e 's/^floater_reg_weight:/opacity_reg_weight:/' \
-           -e 's/^run_segmentation:/mask_people:/' "${run_dir}cfg.proto.txt")" \
+           -e 's/^run_segmentation:/mask_people:/' \
+           -e '/^mcmc_error_\(scoring_views\|scoring_resolution\|balanced_views\):/d' "${run_dir}cfg.proto.txt")" \
     "${TEST_EVERY}" >"${output_dir}/cfg.proto.txt"
   python3 mapping/train_gsplat_with_masks.py default \
     --job_parameters "${output_dir}/cfg.proto.txt" \
