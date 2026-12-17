@@ -223,8 +223,8 @@ def test_runner_hook_scores_the_initial_gaussians_and_swaps_the_strategy(tmp_pat
     from gsplat.strategy import MCMCStrategy
 
     from mapping.backend.observation_scale_strategy import (
-        CLOSE_SCORE, DIAGNOSTICS_NAME, WINDOW_SCALE, ObservationScaleMCMCStrategy, VIEW_DEPTHS_NAME,
-        attach_observation_scale,
+        CLOSE_SCORE, DIAGNOSTICS_NAME, RELOCATION_LOG_NAME, WINDOW_SCALE, ObservationScaleMCMCStrategy,
+        VIEW_DEPTHS_NAME, attach_observation_scale,
     )
 
     _, points, scores, _ = synthetic_scene()
@@ -252,7 +252,9 @@ def test_runner_hook_scores_the_initial_gaussians_and_swaps_the_strategy(tmp_pat
     parameters.mcmc_observation_scale_enabled = True
     parameters.mcmc_observation_scale_strength = 1.0
     attach_observation_scale({"Runner": Runner}, parameters)
+    (tmp_path / RELOCATION_LOG_NAME).write_text("a previous run's events\n")
     runner = Runner()
+    assert not (tmp_path / RELOCATION_LOG_NAME).exists()
     assert isinstance(runner.cfg.strategy, ObservationScaleMCMCStrategy)
     assert runner.cfg.strategy.observation_scale_strength == 1.0
     np.testing.assert_array_equal(runner.scene.signal[CLOSE_SCORE].cpu().numpy(), scores)

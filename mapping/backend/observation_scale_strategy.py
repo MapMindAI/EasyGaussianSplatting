@@ -291,6 +291,9 @@ def attach_observation_scale(trainer, parameters, diagnostics_only=False):
             print("Observation-scale prior: too little spread in observation scale; "
                   "training with unweighted MCMC", flush=True)
             return
+        # The strategy appends: a rerun in the same directory starts its logs afresh.
+        for name in (RELOCATION_LOG_NAME, REFRESH_LOG_NAME):
+            (result_dir / name).unlink(missing_ok=True)
         configuration.strategy = ObservationScaleMCMCStrategy.from_strategy(
             configuration.strategy, parameters.mcmc_observation_scale_strength,
             result_dir / RELOCATION_LOG_NAME, refresh_every, diagnostics["log_scale_bounds"])
