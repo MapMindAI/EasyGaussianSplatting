@@ -121,10 +121,10 @@ def test_a_close_gaussian_outscores_a_far_one():
     labels = capture_groups(cameras.centres, 1e-4)
     # Observed from 5 and 50 units; filler spreads the percentiles between them.
     points = np.array([[0, 5, 0], [0, -50, 0]] + [[0, 0, d] for d in np.linspace(5, 50, 20)], float)
-    scale, depth, lookups = closest_observations(points, cameras, labels, 8)
+    scale, depth, ranks = closest_observations(points, cameras, labels, 8)
     assert scale[0] == pytest.approx(50 / 5) and scale[1] == pytest.approx(50 / 50)
     assert depth[0] == pytest.approx(5) and depth[1] == pytest.approx(50)
-    assert (lookups == 1).all()
+    assert (ranks == 1).all()
     scores, _, _ = close_scores(scale)
     assert scores[0] > scores[1]
 
@@ -142,10 +142,20 @@ def test_a_point_the_nearest_position_misses_falls_back_to_the_next():
     poses = [("near", (0, 0, 0), (-1, 0, 0)), ("far", (-20, 0, 0), (1, 0, 0))]
     cameras = make_cameras(poses)
     labels = np.array([0, 1])
-    scale, depth, lookups = closest_observations(np.array([[3.0, 0, 0]]), cameras, labels, 8)
-    assert lookups[0] == 2 and depth[0] == pytest.approx(23)
-    scale, _, lookups = closest_observations(np.array([[3.0, 0, 0]]), cameras, labels, 1)
-    assert scale[0] == 0 and lookups[0] == 0
+    scale, depth, ranks = closest_observations(np.array([[3.0, 0, 0]]), cameras, labels, 8)
+    assert ranks[0] == 2 and depth[0] == pytest.approx(23)
+    scale, _, ranks = closest_observations(np.array([[3.0, 0, 0]]), cameras, labels, 1)
+    assert scale[0] == 0 and ranks[0] == 0
+
+
+def test_a_farther_position_with_a_smaller_depth_wins():
+    # A sees the point at depth 10 from 10.00 away; B, 10.63 away, at depth 8 off its axis.
+    poses = [("a", (0, 0, 0), (1, 0, 0)), ("b", (2, 7, 0), (1, 0, 0))]
+    cameras = make_cameras(poses)
+    point = np.array([[10.0, 0, 0]])
+    assert np.linalg.norm(point - cameras.centres, axis=1) == pytest.approx([10, 10.63], abs=0.01)
+    scale, depth, ranks = closest_observations(point, cameras, np.array([0, 1]), 8)
+    assert ranks[0] == 2 and depth[0] == pytest.approx(8) and scale[0] == pytest.approx(50 / 8)
 
 
 def test_chunks_give_the_same_answer():

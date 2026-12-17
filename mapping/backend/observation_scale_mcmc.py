@@ -111,10 +111,10 @@ def observation_scales(points, views, cameras, near_plane=0.0, far_plane=np.inf)
 
 def closest_observations(points, cameras, labels, candidate_groups,
                          near_plane=0.0, far_plane=np.inf, chunk_size=CHUNK_SIZE):
-    """Each point's best observation scale and its depth, from the cameras of the nearest
-    capture position that sees it among the `candidate_groups` nearest; 0 and inf if none.
+    """Each point's largest observation scale and its depth over the cameras of its
+    `candidate_groups` nearest capture positions; 0 and inf if none sees it.
 
-    Also the number of capture positions each point looked up, 0 for unobserved.
+    Also the rank of the position giving that scale, 1 for the nearest, 0 for unobserved.
     """
     group_count = labels.max() + 1
     members = [np.flatnonzero(labels == group) for group in range(group_count)]
@@ -127,26 +127,22 @@ def closest_observations(points, cameras, labels, candidate_groups,
 
     scale = np.zeros(len(points))
     depth = np.full(len(points), np.inf)
-    lookups = np.zeros(len(points), dtype=np.int32)
+    ranks = np.zeros(len(points), dtype=np.int32)
     for start in range(0, len(points), chunk_size):
         chunk = np.asarray(points[start:start + chunk_size], dtype=np.float64)
         neighbours = tree.query(chunk, k=candidates, workers=-1)[1].reshape(len(chunk), candidates)
-        unresolved = np.arange(len(chunk))
+        rows = np.arange(len(chunk))
+        # Every candidate, not the first that sees the point: a farther camera can
+        # have it at a smaller depth along its axis, or a longer focal length.
         for rank in range(candidates):
-            if not len(unresolved):
-                break
-            scales, depths = observation_scales(
-                chunk[unresolved], views_by_group[neighbours[unresolved, rank]], cameras,
-                near_plane, far_plane)
+            scales, depths = observation_scales(chunk, views_by_group[neighbours[:, rank]], cameras,
+                                                near_plane, far_plane)
             best = scales.argmax(axis=1)
-            rows = np.arange(len(unresolved))
-            found = scales[rows, best] > 0
-            resolved = start + unresolved[found]
-            scale[resolved] = scales[rows, best][found]
-            depth[resolved] = depths[rows, best][found]
-            lookups[resolved] = rank + 1
-            unresolved = unresolved[~found]
-    return scale, depth, lookups
+            better = rows[scales[rows, best] > scale[start + rows]]
+            scale[start + better] = scales[better, best[better]]
+            depth[start + better] = depths[better, best[better]]
+            ranks[start + better] = rank + 1
+    return scale, depth, ranks
 
 
 def close_scores(scale):
@@ -230,7 +226,7 @@ def observation_scale_prior(parser, indices, points, candidate_groups, world_sca
     cameras = training_cameras(parser, indices)
     tolerance = GROUP_TOLERANCE_FRACTION * parser.scene_scale
     labels = capture_groups(cameras.centres, tolerance)
-    scale, depth, lookups = closest_observations(
+    scale, depth, ranks = closest_observations(
         points, cameras, labels, candidate_groups, near_plane, far_plane)
     scores, low, high = close_scores(scale)
     seconds = time.monotonic() - start
@@ -254,8 +250,8 @@ def observation_scale_prior(parser, indices, points, candidate_groups, world_sca
         "position_and_filename_pairs": None if None in keys else len(set(zip(labels.tolist(), keys))),
         "observed": int(observed.sum()),
         "observed_fraction": float(observed.mean()),
-        "capture_groups_looked_up": {str(count): int(number) for count, number in
-                                     zip(*np.unique(lookups, return_counts=True))},
+        "best_capture_rank": {str(rank): int(count) for rank, count in
+                              zip(*np.unique(ranks, return_counts=True))},
         "closest_depth": percentiles(depth[observed] / world_scale),
         "observation_scale": percentiles(scale[observed] * world_scale),
         "log_scale_bounds": [float(low), float(high)],

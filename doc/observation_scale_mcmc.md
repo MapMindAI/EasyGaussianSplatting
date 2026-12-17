@@ -40,11 +40,12 @@ normalized frame, which the cameras share:
    scene scale are one position. The six cube faces of a panorama share a
    centre, so Wuxi should give one position per panorama.
 2. **Closest observation.** A `cKDTree` over the positions gives each Gaussian
-   its `candidate_groups` nearest. At the nearest, every camera that sees the
+   its `candidate_groups` nearest. Every camera of those positions that sees the
    Gaussian's centre (`near_plane < z < far_plane`, inside the image as loaded)
-   gives `sqrt(fx × fy) / z`, pixels per world unit; the largest wins. If none
-   sees it, the next position is tried; after the last, the Gaussian is
-   unobserved. Points go through in chunks of 100,000.
+   gives `sqrt(fx × fy) / z`, pixels per world unit; the largest wins. The
+   nearest position need not: a farther camera can hold the Gaussian at a
+   smaller depth along its axis. If none sees it, the Gaussian is unobserved.
+   Points go through in chunks of 100,000.
 3. **Normalization.** `log(scale)` is mapped from its 10th to its 90th percentile
    over observed Gaussians onto [0, 1], clamped. Unobserved Gaussians score 0
    and keep their plain opacity weight. If the percentiles are less than 10⁻³
@@ -54,9 +55,8 @@ Limitations:
 
 - **Frustum, not visibility.** A camera that has the centre in its image counts
   even when other geometry occludes it.
-- **Nearest position first.** A farther position with a longer focal length could
-  see a Gaussian at a finer scale; the search stops at the first position that
-  sees it. With one rig of identical faces this cannot happen.
+- **Nearest positions only.** Positions beyond the `candidate_groups` nearest
+  are not searched, even when one would see the Gaussian at a finer scale.
 - **Initial positions only.** The score is computed once and inherited: a
   relocated Gaussian takes its parent's score, an added one is appended with its
   parent's. It goes stale as Gaussians move; there is no refresh.
@@ -118,7 +118,7 @@ $S $W metadata                   # diagnostics only: observation_scale_mcmc_meta
 $S $W smoke  --cache_images_gpu  # D0 and D2, 6,000 iterations: observation_scale_mcmc_smoke/
 $S $W seeds  --cache_images_gpu  # D0 and D2 at random_seed 42, 43, 44: observation_scale_mcmc/
 $S $W matrix --cache_images_gpu  # adds D1 and D3; finished runs are skipped by name
-$S $W strong --cache_images_gpu  # D4 and D5, strengths 2.0 and 4.0, at the three seeds
+$S $W strong cap_max=10000000 --cache_images_gpu  # D5, strength 4.0, one seed
 $S $W renders                    # held-out renders with images, for the close and far views
 ```
 
