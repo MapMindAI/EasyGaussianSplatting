@@ -392,7 +392,8 @@ def composite_over_background(rendering, color):
     """Rasterize onto a fixed background colour rather than onto black.
 
     simple_trainer binds rasterization by name when it is imported, so the
-    module has to be patched before runpy loads it.
+    module has to be patched before runpy loads it. A call passing
+    backgrounds explicitly, None included, keeps its own.
     """
     channels = (color.red, color.green, color.blue)
     rasterization = rendering.rasterization
@@ -455,6 +456,9 @@ from mapping.backend.regularization import (  # noqa: E402
 )
 from mapping.backend.pruning import (  # noqa: E402
     attach_pruning, load_training_mask, pruning_steps, validate_pruning,
+)
+from mapping.backend.error_aware_mcmc import (  # noqa: E402
+    attach_error_aware_mcmc, error_aware_mcmc_active, validate_error_aware_mcmc,
 )
 from gsplat_server.proto import gsplat_pb2  # noqa: E402
 from mapping.backend.world_frame import (  # noqa: E402
@@ -525,6 +529,7 @@ def load_job_parameters():
         return None
     parameters = load_parameters(sys.argv[parameter_index + 1])
     validate_pruning(parameters)
+    validate_error_aware_mcmc(parameters)
     flags = [
         "--data_factor", str(parameters.data_factor),
         "--max_steps", str(parameters.iterations),
@@ -567,9 +572,19 @@ def skip_render_images(trainer_globals):
 original_cli = gsplat.distributed.cli
 
 
+def seed_trainer(trainer, seed):
+    """Runner seeds with set_random_seed(42 + local_rank); offset that by seed - 42."""
+    original_seed = trainer["set_random_seed"]
+    trainer["set_random_seed"] = lambda value: original_seed(value - 42 + seed)
+
+
 def cli_with_configuration(function, configuration, verbose=False):
-    if parameters is not None and pruning_steps(parameters):
-        attach_pruning(function.__globals__, parameters)
+    if parameters is not None:
+        seed_trainer(function.__globals__, parameters.random_seed)
+        if pruning_steps(parameters):
+            attach_pruning(function.__globals__, parameters)
+        if training and error_aware_mcmc_active(parameters):
+            attach_error_aware_mcmc(function.__globals__, parameters)
     # simple_trainer's functions and classes are only reachable once
     # runpy has defined them, through the globals of its main.
     record_per_image_metrics(function.__globals__["Runner"])

@@ -47,11 +47,12 @@ def removal_mask(scores, keep_fraction):
     return mask
 
 
-def validate_pruning_configuration(configuration, world_size):
+def validate_pruning_configuration(configuration, world_size, feature="significance pruning"):
+    """What contributors() supports: one GPU, full images, standard pinhole rasterization."""
     if world_size != 1 or configuration.patch_size is not None:
-        raise ValueError("significance pruning requires one GPU and full training images")
+        raise ValueError(f"{feature} requires one GPU and full training images")
     if configuration.with_eval3d or configuration.with_ut or configuration.camera_model != "pinhole":
-        raise ValueError("significance pruning currently requires standard pinhole rasterization")
+        raise ValueError(f"{feature} currently requires standard pinhole rasterization")
 
 
 def load_training_mask(data_directory, image_name, size):
@@ -65,13 +66,99 @@ def load_training_mask(data_directory, image_name, size):
     return mask if mask.any() else None
 
 
-def score_gaussians(runner, parameters):
+def projection_rasterizer(splats, configuration):
+    """`rasterize(view_matrix, intrinsics, width, height, colors=None)` -> (image, metadata)
+    with training's projection settings; without colors only the metadata is meaningful."""
+    import torch
+    from gsplat.rendering import rasterization
+
+    # Built on the first call: callers that never subdivide never pay for them.
+    inputs = {}
+
+    def rasterize(view_matrix, intrinsics, width, height, colors=None):
+        if not inputs:
+            with torch.no_grad():
+                inputs["opacity"] = splats["opacities"].sigmoid().flatten()
+                inputs["scales"] = splats["scales"].exp()
+                inputs["zeros"] = torch.zeros(len(inputs["opacity"]), 3, device=inputs["opacity"].device)
+        image, _, metadata = rasterization(
+            means=splats["means"], quats=splats["quats"], scales=inputs["scales"],
+            opacities=inputs["opacity"], colors=inputs["zeros"] if colors is None else colors,
+            render_mode="RGB",
+            viewmats=view_matrix, Ks=intrinsics,
+            width=width, height=height, packed=configuration.packed,
+            near_plane=configuration.near_plane, far_plane=configuration.far_plane,
+            camera_model=configuration.camera_model,
+            rasterize_mode="antialiased" if configuration.antialiased else "classic",
+            # Explicit, so composite_over_background leaves diagnostic renders on black.
+            backgrounds=None,
+        )
+        return image, metadata
+
+    return rasterize
+
+
+def contributors(rasterize, view_matrix, intrinsics, width, height, metadata=None, maximum_hits=None):
+    """Yield (gaussian_ids, pixel_ids) for every pixel's contributing Gaussians.
+
+    Pixel IDs index the flattened image. A region with more than
+    `maximum_hits` hits is re-rasterized as four quadrants, so each yielded
+    pair stays bounded and holds every contributor of the pixels it covers.
+    `metadata`, when given, is the image's projection.
+    """
+    return _region_contributors(rasterize, view_matrix, intrinsics, width, height, metadata,
+                                maximum_hits or MAXIMUM_REGION_HITS, 0, 0, width)
+
+
+def _region_contributors(rasterize, view_matrix, intrinsics, width, height, metadata,
+                         maximum_hits, left, top, full_width):
     import torch
     from gsplat.cuda._wrapper import (
         rasterize_num_contributing_gaussians,
         rasterize_to_indices_in_range,
     )
-    from gsplat.rendering import rasterization
+
+    if metadata is None:
+        _, metadata = rasterize(view_matrix, intrinsics, width, height)
+    counts, alphas = rasterize_num_contributing_gaussians(
+        metadata["means2d"], metadata["conics"], metadata["opacities"],
+        metadata["isect_offsets"], metadata["flatten_ids"],
+        width, height, metadata["tile_size"],
+    )
+    if counts.sum().item() > maximum_hits:
+        if width == 1 and height == 1:
+            raise ValueError("too many contributors at one scoring pixel; reduce the Gaussian budget")
+        del metadata, counts, alphas
+        for region_top, bottom in ((0, height // 2), (height // 2, height)):
+            for region_left, right in ((0, width // 2), (width // 2, width)):
+                if bottom == region_top or right == region_left:
+                    continue
+                cropped = intrinsics.clone()
+                cropped[:, 0, 2] -= region_left
+                cropped[:, 1, 2] -= region_top
+                yield from _region_contributors(rasterize, view_matrix, cropped, right - region_left,
+                                                bottom - region_top, None, maximum_hits,
+                                                left + region_left, top + region_top, full_width)
+        return
+    # With one camera, packed projected IDs form a dense one-camera array.
+    gaussian_ids, pixel_ids, _ = rasterize_to_indices_in_range(
+        0, 2**30, torch.ones_like(alphas),
+        metadata["means2d"].reshape(1, -1, 2),
+        metadata["conics"].reshape(1, -1, 3),
+        metadata["opacities"].reshape(1, -1),
+        width, height, metadata["tile_size"],
+        metadata["isect_offsets"], metadata["flatten_ids"],
+    )
+    if metadata.get("gaussian_ids") is not None:
+        gaussian_ids = metadata["gaussian_ids"][gaussian_ids]
+    pixel_ids = pixel_ids.long()
+    if (left, top, full_width) != (0, 0, width):
+        pixel_ids = (pixel_ids // width + top) * full_width + pixel_ids % width + left
+    yield gaussian_ids.long(), pixel_ids
+
+
+def score_gaussians(runner, parameters):
+    import torch
 
     splats, configuration = runner.splats, runner.cfg
     device = splats["means"].device
@@ -79,54 +166,7 @@ def score_gaussians(runner, parameters):
     hits = torch.zeros(count, dtype=torch.int64, device=device)
     with torch.no_grad():
         opacity = splats["opacities"].sigmoid().flatten()
-        scales = splats["scales"].exp()
-        # Only the projection metadata is used; the image builds 3 and 4 channels only.
-        colors = torch.zeros(count, 3, device=device)
-
-    def score_region(view_matrix, intrinsics, width, height, mask):
-        _, _, metadata = rasterization(
-            means=splats["means"], quats=splats["quats"], scales=scales,
-            opacities=opacity, colors=colors, render_mode="RGB",
-            viewmats=view_matrix, Ks=intrinsics,
-            width=width, height=height, packed=configuration.packed,
-            near_plane=configuration.near_plane, far_plane=configuration.far_plane,
-            camera_model=configuration.camera_model,
-            rasterize_mode="antialiased" if configuration.antialiased else "classic",
-        )
-        counts, alphas = rasterize_num_contributing_gaussians(
-            metadata["means2d"], metadata["conics"], metadata["opacities"],
-            metadata["isect_offsets"], metadata["flatten_ids"],
-            width, height, metadata["tile_size"],
-        )
-        # Bound the three returned index arrays to about 24 MB per region.
-        if counts.sum().item() > MAXIMUM_REGION_HITS:
-            if width == 1 and height == 1:
-                raise ValueError("too many contributors at one scoring pixel; reduce the Gaussian budget")
-            del metadata, counts, alphas
-            for top, bottom in ((0, height // 2), (height // 2, height)):
-                for left, right in ((0, width // 2), (width // 2, width)):
-                    if bottom == top or right == left:
-                        continue
-                    cropped = intrinsics.clone()
-                    cropped[:, 0, 2] -= left
-                    cropped[:, 1, 2] -= top
-                    score_region(view_matrix, cropped, right - left, bottom - top,
-                                 None if mask is None else mask[top:bottom, left:right])
-            return
-        # With one camera, packed projected IDs form a dense one-camera array.
-        gaussian_ids, pixel_ids, _ = rasterize_to_indices_in_range(
-            0, 2**30, torch.ones_like(alphas),
-            metadata["means2d"].reshape(1, -1, 2),
-            metadata["conics"].reshape(1, -1, 3),
-            metadata["opacities"].reshape(1, -1),
-            width, height, metadata["tile_size"],
-            metadata["isect_offsets"], metadata["flatten_ids"],
-        )
-        if mask is not None:
-            gaussian_ids = gaussian_ids[mask.reshape(-1)[pixel_ids]]
-        if configuration.packed:
-            gaussian_ids = metadata["gaussian_ids"][gaussian_ids]
-        hits.add_(torch.bincount(gaussian_ids.long(), minlength=count))
+    rasterize = projection_rasterizer(splats, configuration)
 
     dataset = runner.trainset
     use_masks = masking_enabled(parameters)
@@ -155,7 +195,11 @@ def score_gaussians(runner, parameters):
                     torch.as_tensor(parser.mask_dict[camera_id], device=device).float()[None, None],
                     size=(resized_height, resized_width), mode="nearest",
                 )[0, 0].bool()
-            score_region(torch.linalg.inv(view), intrinsics, resized_width, resized_height, mask)
+            for gaussian_ids, pixel_ids in contributors(rasterize, torch.linalg.inv(view), intrinsics,
+                                                        resized_width, resized_height):
+                if mask is not None:
+                    gaussian_ids = gaussian_ids[mask.reshape(-1)[pixel_ids]]
+                hits.add_(torch.bincount(gaussian_ids, minlength=count))
         # The volume reference is common to every score and cannot change ranking.
         log_volume = splats["scales"].sum(dim=-1)
         volume_weight = torch.exp(0.1 * (log_volume - log_volume.max()))

@@ -136,6 +136,31 @@ message JobParameters {
   int32 mcmc_prune_resolution = 46;
   // Leave cap_max unchanged after pruning so MCMC can regrow to it.
   bool mcmc_prune_keep_cap_max = 47;
+  // MCMC only: draw relocation and addition targets partly by rendering error
+  // (doc/error_aware_mcmc.md). Off, or with mcmc_error_mix 0, MCMC is unchanged.
+  bool mcmc_error_enabled = 51;
+  // Apply the error-aware distribution to relocation targets.
+  bool mcmc_error_relocate = 52;
+  // Apply the error-aware distribution to added Gaussians' parents.
+  bool mcmc_error_add = 53;
+  // Refinements before this iteration use plain MCMC.
+  int32 mcmc_error_warmup_iter = 54;
+  // V1.1's scoring views and resolution; error now comes from every training step.
+  reserved 55, 56;
+  // Weight of the error distribution against the opacity one, in [0, 1].
+  float mcmc_error_mix = 57;
+  // Coverage at which a Gaussian's error counts half; less-seen Gaussians count less.
+  float mcmc_error_coverage_tau = 58;
+  // V1.1's balanced scoring views.
+  reserved 59;
+  // Seed of the trainer's random generators.
+  int32 random_seed = 60;
+  // Factor applied to each Gaussian's accumulated error and coverage at every
+  // scored refinement, in [0, 1]; 0 keeps only the views since the last one.
+  float mcmc_error_decay = 61;
+  // Weight of the image-gradient (detail) error against the RGB error, after
+  // scaling it to the RGB error's mean; 0 scores RGB error alone.
+  float mcmc_error_detail_weight = 66;
 
   message Color {
     // Channel intensities in [0, 1].
