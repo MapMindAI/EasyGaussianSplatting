@@ -26,10 +26,13 @@ REPORTED_PERCENTILES = (1, 10, 50, 90, 99)
 DIAGNOSTICS_NAME = "observation_scale.json"
 VIEW_DEPTHS_NAME = "observation_scale_views.csv"
 RELOCATION_LOG_NAME = "observation_scale_relocation.jsonl"
+REFRESH_LOG_NAME = "observation_scale_refresh.jsonl"
 
 
 def validate_observation_scale(parameters):
     if not parameters.mcmc_observation_scale_enabled:
+        if parameters.mcmc_observation_scale_refresh:
+            raise ValueError("mcmc_observation_scale_refresh requires mcmc_observation_scale_enabled")
         return
     if parameters.strategy != gsplat_pb2.STRATEGY_MCMC:
         raise ValueError("the observation-scale prior requires STRATEGY_MCMC")

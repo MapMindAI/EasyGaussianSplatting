@@ -64,6 +64,11 @@ def test_report_compares_runs_and_relocation(tmp_path):
     write_run(tmp_path / "D2_strength_0.5", 20.5, [record, record])
     write_run(tmp_path / "D2_strength_0.5_seed43", 20.3, [old_record])
     write_run(tmp_path / "D2_strength_0.5_seed44", 20.7)
+    refreshes = [{"step": step, "seen_fraction": 0.9, "seen_close_score_mean_before": 0.5,
+                  "seen_close_score_mean_after": 0.6, "seen_close_score_absolute_change": 0.2}
+                 for step in (999, 1999, 2999)]
+    (tmp_path / "D2_strength_0.5" / "observation_scale_refresh.jsonl").write_text(
+        "".join(json.dumps(record) + "\n" for record in refreshes))
     depths = tmp_path / "views.csv"
     depths.write_text("image,median_depth\n" + "".join(f"{image},{index}\n" for index, image in enumerate(IMAGES)))
     main([str(tmp_path), "--view-depths", str(depths), "--flight", "all_frames=0-2"])
@@ -75,3 +80,4 @@ def test_report_compares_runs_and_relocation(tmp_path):
     assert "| D2_strength_0.5 | 2 | 20 | 0.400 → 0.480 → 0.500 | 1.200 | 0.100 → 0.140 → 0.150 | 0.900 |" in report
     assert "| D2_strength_0.5_seed43 | 1 | 10 | — → — → 0.500 | — | — → — → 0.150 |" in report
     assert "| D2_strength_0.5 | 3 | 23.000 | 0.163 |" in report
+    assert "| D2_strength_0.5 | last of 3 | 2999 | 0.900 | 0.500 → 0.600 | 0.200 |" in report

@@ -253,6 +253,7 @@ def test_the_prior_is_off_in_every_shipped_config():
     for path in (Path(__file__).resolve().parents[2] / "gsplat_server" / "config").glob("*.proto.txt"):
         parameters = load_parameters(path)
         assert not parameters.mcmc_observation_scale_enabled, path
+        assert not parameters.mcmc_observation_scale_refresh, path
         validate_observation_scale(parameters)
     defaults = load_default_parameters()
     assert defaults.mcmc_observation_scale_strength == pytest.approx(0.5)
@@ -274,6 +275,15 @@ def test_unsupported_parameters_are_rejected(field, value):
     setattr(parameters, field, value)
     with pytest.raises(ValueError):
         validate_observation_scale(parameters)
+
+
+def test_refresh_requires_the_prior():
+    parameters = load_default_parameters()
+    parameters.mcmc_observation_scale_refresh = True
+    with pytest.raises(ValueError):
+        validate_observation_scale(parameters)
+    parameters.mcmc_observation_scale_enabled = True
+    validate_observation_scale(parameters)
 
 
 @pytest.mark.parametrize("change", [

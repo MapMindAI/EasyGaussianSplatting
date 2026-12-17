@@ -144,6 +144,8 @@ message JobParameters {
   float mcmc_observation_scale_strength = 63;
   // Nearest capture positions searched for a camera that sees each Gaussian.
   int32 mcmc_observation_scale_candidate_groups = 64;
+  // Rescore every epoch from the training views each Gaussian contributed pixels to.
+  bool mcmc_observation_scale_refresh = 65;
   // Seed of the trainer's random generators.
   int32 random_seed = 60;
 

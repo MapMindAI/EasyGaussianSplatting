@@ -23,6 +23,7 @@ strategy: STRATEGY_MCMC
 mcmc_observation_scale_enabled: true
 mcmc_observation_scale_strength: 0.5
 mcmc_observation_scale_candidate_groups: 8
+mcmc_observation_scale_refresh: false
 ```
 
 The prior needs one GPU, COLMAP data, `sfm` initialization, full training
@@ -57,9 +58,24 @@ Limitations:
   even when other geometry occludes it.
 - **Nearest positions only.** Positions beyond the `candidate_groups` nearest
   are not searched, even when one would see the Gaussian at a finer scale.
-- **Initial positions only.** The score is computed once and inherited: a
-  relocated Gaussian takes its parent's score, an added one is appended with its
-  parent's. It goes stale as Gaussians move; there is no refresh.
+- **Initial positions only.** Without the refresh, the score is computed once
+  and inherited: a relocated Gaussian takes its parent's score, an added one is
+  appended with its parent's. It goes stale as Gaussians move.
+
+## Refresh
+
+`mcmc_observation_scale_refresh` rescores the Gaussians from training itself,
+which removes all three limitations for the Gaussians it sees. At each step, a
+Gaussian whose projected centre gets a nonzero gradient contributed to some
+pixel of the rendered view; occluded ones, past the transmittance cutoff, and
+ones only in masked pixels get none. Each contributing Gaussian keeps the
+largest `sqrt(fx × fy) / depth` of those views. Every epoch (training images ÷
+batch size steps, so every view once), each Gaussian seen since the last refresh
+gets that scale's score on the prior's fixed log-scale bounds; unseen ones keep
+theirs. The running maximum is a second signal, so children inherit it too.
+
+It keeps the projected centres' gradient (8 bytes a Gaussian a view) and wraps
+`Runner.rasterize_splats` to return the views' intrinsics.
 
 The score is stored in the `GaussianScene`'s per-Gaussian `signal`, so gsplat's
 own `on_relocate` and `on_sample_add` callbacks copy it from parent to child.
@@ -75,7 +91,8 @@ In the result directory:
 
 | File | Contents |
 | --- | --- |
-| `observation_scale.json` | Gaussian, camera, and capture-position counts; group sizes and tolerance; filename grouping (`<face>/<frame>.jpg` without the face) against position grouping; observed fraction and lookups per Gaussian; closest-depth and scale percentiles in COLMAP units; close-score histogram; seconds; added peak RSS and GPU bytes; and `track_check` |
+| `observation_scale.json` | Gaussian, camera, and capture-position counts; group sizes and tolerance; filename grouping (`<face>/<frame>.jpg` without the face) against position grouping; observed fraction; which candidate position gave each Gaussian's scale; the refresh interval; closest-depth and scale percentiles in COLMAP units; close-score histogram; seconds; added peak RSS and GPU bytes; and `track_check` |
+| `observation_scale_refresh.jsonl` | Per refresh: step, Gaussian count, fraction seen, their mean close score before and after, mean absolute change, histogram |
 | `observation_scale_views.csv` | Each image's median SfM-point depth, which the report splits views by |
 | `observation_scale_relocation.jsonl` | Per relocation: step, relocated count, close scores and top-decile fractions of the eligible Gaussians, of a parent drawn by opacity (upstream MCMC) and by the prior's weight (both exact expectations), and of the parents drawn (score 1: the closest 10% of initial Gaussians), sampled opacity, largest weight multiplier, unique parents, close-score histograms of the parents and the population, seconds |
 
@@ -118,7 +135,7 @@ $S $W metadata                   # diagnostics only: observation_scale_mcmc_meta
 $S $W smoke  --cache_images_gpu  # D0 and D2, 6,000 iterations: observation_scale_mcmc_smoke/
 $S $W seeds  --cache_images_gpu  # D0 and D2 at random_seed 42, 43, 44: observation_scale_mcmc/
 $S $W matrix --cache_images_gpu  # adds D1 and D3; finished runs are skipped by name
-$S $W strong cap_max=10000000 --cache_images_gpu  # D5, strength 4.0, one seed
+$S $W strong cap_max=10000000 --cache_images_gpu  # D5, strength 4.0, and D6, refreshed; one seed
 $S $W renders                    # held-out renders with images, for the close and far views
 ```
 
@@ -133,7 +150,7 @@ close, medium, and far terciles by median SfM depth, cube faces (`down` is the
 downward view), and flights, each run compared view by view with the D0 run of
 its seed and each configuration's change averaged over seeds; the relocation
 statistics, measured against opacity-drawn MCMC rather than the unweighted
-eligible mean; Gaussian count, wall and training hours, peak GPU
+eligible mean; each refreshed run's first and last refresh; Gaussian count, wall and training hours, peak GPU
 memory, prior seconds, render time per view, and median Gaussian radius; the
 spread over seeds; and links to the closest and farthest held-out renders. The
 flight ranges assume Wuxi's videos are numbered in name order.

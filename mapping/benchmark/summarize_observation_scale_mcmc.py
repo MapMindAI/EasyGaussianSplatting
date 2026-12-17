@@ -21,6 +21,7 @@ import numpy as np
 
 from mapping.backend.observation_scale_mcmc import (
     DIAGNOSTICS_NAME,
+    REFRESH_LOG_NAME,
     RELOCATION_LOG_NAME,
     VIEW_DEPTHS_NAME,
 )
@@ -193,6 +194,23 @@ def relocation_section(runs):
                  rows) + "\n"
 
 
+def refresh_section(runs):
+    """First and last refresh of each run that rescored its Gaussians during training."""
+    rows = []
+    for name, run_dir in runs.items():
+        path = run_dir / REFRESH_LOG_NAME
+        records = [json.loads(line) for line in path.read_text().splitlines() if line] if path.exists() else []
+        for label, record in (("first", records[0]), ("last", records[-1])) if records else ():
+            rows.append([name, f"{label} of {len(records)}", record["step"], f"{record['seen_fraction']:.3f}",
+                         f"{record['seen_close_score_mean_before']:.3f} → {record['seen_close_score_mean_after']:.3f}",
+                         f"{record['seen_close_score_absolute_change']:.3f}"])
+    if not rows:
+        return ""
+    return "## Score refresh\n\nGaussians that contributed pixels to a training view since the previous refresh.\n\n" + \
+        table(["Run", "Refresh", "Step", "Seen fraction", "Seen close score: before → after",
+               "Mean absolute change"], rows) + "\n"
+
+
 def cost_section(runs):
     rows = []
     for name, run_dir in runs.items():
@@ -264,7 +282,7 @@ def build_report(sweep_dir, baseline_name, depths, flights, report_path, render_
     sections += ["## Relocation\n", "Weighted by relocated count over every event. MCMC and prior: a parent's "
                  "expected value when drawn by opacity, as upstream does, and by the prior's weight; sampled: "
                  "the parents drawn. Top decile: close score 1, the 10% of initial Gaussians seen from "
-                 "closest.\n", relocation_section(runs),
+                 "closest.\n", relocation_section(runs), refresh_section(runs),
                  "## Cost and geometry\n", cost_section(runs), seed_section(runs, "stats"),
                  visual_section(runs, baseline_name, render_dir, depths, report_path)]
     return "\n".join(section for section in sections if section)

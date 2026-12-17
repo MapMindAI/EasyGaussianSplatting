@@ -8,7 +8,7 @@
 #   smoke     D0 and D2 for 6000 iterations, into <workspace>/observation_scale_mcmc_smoke
 #   seeds     D0 and D2 at random_seed 42, 43, and 44, into <workspace>/observation_scale_mcmc
 #   matrix    D0-D3 below, beside the seed runs; D0 and D2 are already done
-#   strong    D5, strength 4.0, beside the seed runs: whether the strongest setting moves anything
+#   strong    D5, strength 4.0, and D6, the same rescored every epoch, beside the seed runs
 #   renders   held-out renders with images of every run, for the report's close and far views
 # The base is gsplat_train_large.proto.txt with the Wuxi grid sweep's best
 # learning rates; field=value arguments replace any value, for every run, in a
@@ -78,7 +78,7 @@ case "${PHASE}" in
     done
     ;;
   strong)
-    RUNS=("D5_strength_4.0|$(on 4.0)")
+    RUNS=("D5_strength_4.0|$(on 4.0)" "D6_strength_4.0_refresh|$(on 4.0) mcmc_observation_scale_refresh=true")
     ;;
   renders)
     RUNS=()

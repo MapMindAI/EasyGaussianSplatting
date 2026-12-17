@@ -78,7 +78,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── observation_scale_mcmc.py # Closest-observation scale of each Gaussian (doc/observation_scale_mcmc.md).
 │   │   ├── observation_scale_mcmc_test.py # Projection, capture groups, scores, weights, and validation.
 │   │   ├── observation_scale_strategy.py # MCMC relocation weighted by that scale; the Runner hook.
-│   │   ├── observation_scale_mcmc_gpu_test.py # Upstream parity, inheritance, logging, and a short fit.
+│   │   ├── observation_scale_mcmc_gpu_test.py # Upstream parity, inheritance, logging, occlusion, the refresh, and a short fit.
 │   │   ├── regularization.py     # Stop regularization after refinement; anisotropy penalty.
 │   │   ├── regularization_test.py # The step gate on both terms, and the anisotropy penalty.
 │   │   ├── split_ply.py          # Bisect a splat PLY into parts under 2 GiB and 15M Gaussians.

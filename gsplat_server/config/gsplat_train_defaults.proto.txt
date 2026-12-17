@@ -101,6 +101,7 @@ mcmc_prune_keep_cap_max: false
 mcmc_observation_scale_enabled: false
 mcmc_observation_scale_strength: 0.5
 mcmc_observation_scale_candidate_groups: 8
+mcmc_observation_scale_refresh: false
 
 # simple_trainer's own seed.
 random_seed: 42

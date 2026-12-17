@@ -1,6 +1,7 @@
 """Run in the gsplat GPU image; the slim CI image skips this module."""
 
 import json
+import math
 from dataclasses import fields
 from types import SimpleNamespace
 
@@ -222,7 +223,7 @@ def test_runner_hook_scores_the_initial_gaussians_and_swaps_the_strategy(tmp_pat
     from gsplat.strategy import MCMCStrategy
 
     from mapping.backend.observation_scale_strategy import (
-        CLOSE_SCORE, DIAGNOSTICS_NAME, ObservationScaleMCMCStrategy, VIEW_DEPTHS_NAME,
+        CLOSE_SCORE, DIAGNOSTICS_NAME, WINDOW_SCALE, ObservationScaleMCMCStrategy, VIEW_DEPTHS_NAME,
         attach_observation_scale,
     )
 
@@ -234,14 +235,17 @@ def test_runner_hook_scores_the_initial_gaussians_and_swaps_the_strategy(tmp_pat
     class Runner:
         def __init__(self):
             self.parser = parser
-            self.trainset = SimpleNamespace(indices=np.arange(0, len(poses)))
+            self.trainset = type("Trainset", (list,), {"indices": np.arange(len(poses))})(poses)
             self.scene = GaussianScene.from_splats(make_splats(points), id="scene")
             self.splats = self.scene.splats
             self.world_size, self.device = 1, "cuda"
             self.cfg = SimpleNamespace(
-                strategy=MCMCStrategy(), patch_size=None, init_type="sfm", data_type="colmap",
+                strategy=MCMCStrategy(), batch_size=4, patch_size=None, init_type="sfm", data_type="colmap",
                 with_eval3d=False, with_ut=False, camera_model="pinhole", pose_opt=False,
                 near_plane=0.01, far_plane=1e10, result_dir=str(tmp_path))
+
+        def rasterize_splats(self, camtoworlds, Ks, width, height):
+            return None, None, {}
 
     parameters = load_default_parameters()
     parameters.mcmc_observation_scale_enabled = True
@@ -255,24 +259,67 @@ def test_runner_hook_scores_the_initial_gaussians_and_swaps_the_strategy(tmp_pat
     assert diagnostics["capture_groups"] == 4 and diagnostics["gaussians"] == len(points)
     assert diagnostics["closest_depth"]["p50"] > 0
     assert len((tmp_path / VIEW_DEPTHS_NAME).read_text().splitlines()) == len(poses) + 1
+    assert runner.cfg.strategy.observation_scale_refresh_every == 0 and WINDOW_SCALE not in runner.scene.signal
+
+    parameters.mcmc_observation_scale_refresh = True
+    runner = Runner()
+    assert runner.cfg.strategy.observation_scale_refresh_every == math.ceil(len(poses) / 4)
+    assert runner.cfg.strategy.log_scale_bounds == json.loads((tmp_path / DIAGNOSTICS_NAME).read_text())[
+        "log_scale_bounds"]
+    assert (runner.scene.signal[WINDOW_SCALE] == 0).all() and len(runner.scene.signal[WINDOW_SCALE]) == len(points)
+    assert runner.rasterize_splats(None, Ks="intrinsics", width=1, height=1)[2]["Ks"] == "intrinsics"
 
     with pytest.raises(SystemExit):
         attach_observation_scale({"Runner": Runner}, parameters, diagnostics_only=True)
         Runner()
 
 
-def test_short_training_stays_finite():
-    """Fit renders of the synthetic scene while the weighted strategy relocates and adds."""
+@pytest.mark.parametrize("packed", [False, True])
+def test_only_gaussians_that_reach_a_pixel_record_their_scale(packed):
+    from gsplat.rendering import rasterization
+
+    from mapping.backend.observation_scale_strategy import contributed_scales
+
+    cameras = make_cameras([("view", (0, 0, 0), (1, 0, 0))])
+    # Four opaque Gaussians at depth 5 hide one at depth 20 behind them; one at
+    # depth 10 sits beside them, at pixel column 90.
+    means = torch.tensor([[5.0, 0, 0], [5.2, 0, 0], [5.4, 0, 0], [5.6, 0, 0], [20.0, 0, 0], [10.0, -8.0, 0]],
+                         device="cuda", requires_grad=True)
+    scales = torch.tensor([1.0] * 4 + [0.1] * 2, device="cuda")[:, None].expand(-1, 3)
+    opacities = torch.tensor([0.999] * 4 + [0.9] * 2, device="cuda")
+    quaternions = torch.tensor([[1.0, 0, 0, 0]], device="cuda").expand(6, -1)
+    intrinsics = torch.from_numpy(cameras.intrinsics).float().cuda()
+    colors, _, info = rasterization(
+        means=means, quats=quaternions, scales=scales, opacities=opacities,
+        colors=torch.rand(6, 3, device="cuda"), viewmats=torch.from_numpy(cameras.world_to_camera).float().cuda(),
+        Ks=intrinsics, width=100, height=100, packed=packed)
+    info["means2d"].retain_grad()
+    colors.sum().backward()
+    info["Ks"] = intrinsics
+    recorded = contributed_scales(info, 6).cpu()
+    assert recorded[0] == pytest.approx(50 / 5) and recorded[5] == pytest.approx(50 / 10)
+    assert recorded[4] == 0
+
+
+@pytest.mark.parametrize("refresh_every", [0, 50])
+def test_short_training_stays_finite(tmp_path, refresh_every):
+    """Fit renders of the synthetic scene while the weighted strategy relocates, adds,
+    and, with `refresh_every`, rescores from the views each Gaussian contributed to."""
     from gsplat.rendering import rasterization
     from gsplat.strategy import MCMCStrategy
 
-    from mapping.backend.observation_scale_strategy import CLOSE_SCORE, ObservationScaleMCMCStrategy
+    from mapping.backend.observation_scale_mcmc import REFRESH_LOG_NAME
+    from mapping.backend.observation_scale_strategy import (
+        CLOSE_SCORE, WINDOW_SCALE, ObservationScaleMCMCStrategy,
+    )
 
     cameras, points, scores, _ = synthetic_scene()
+    _, low, high = close_scores(closest_observations(points, cameras, capture_groups(cameras.centres, 1e-4), 8)[0])
     scene, optimizers = make_model(points, scores, opacity=0.1)
+    scene.signal[WINDOW_SCALE] = torch.zeros(len(points), device="cuda")
     strategy = ObservationScaleMCMCStrategy.from_strategy(
         MCMCStrategy(cap_max=6000, refine_start_iter=10, refine_every=10, refine_stop_iter=150,
-                     min_opacity=0.01), 1.0, "/dev/null")
+                     min_opacity=0.01), 1.0, tmp_path / "relocation.jsonl", refresh_every, (low, high))
     state = strategy.initialize_state()
     view_matrices = torch.from_numpy(cameras.world_to_camera).float().cuda()
     intrinsics = torch.from_numpy(cameras.intrinsics).float().cuda()
@@ -285,6 +332,7 @@ def test_short_training_stays_finite():
             opacities=splats["opacities"].sigmoid(),
             colors=torch.cat([splats["sh0"], splats["shN"]], 1), sh_degree=1,
             viewmats=view_matrices[view:view + 1], Ks=intrinsics[view:view + 1], width=100, height=100)
+        info["Ks"] = intrinsics[view:view + 1]
         strategy.step_pre_backward(splats, optimizers, state, step, info)
         loss = (colors[0] - targets[view]).abs().mean() + 0.01 * splats["opacities"].sigmoid().mean()
         assert torch.isfinite(loss)
@@ -297,3 +345,12 @@ def test_short_training_stays_finite():
     assert count == 6000 and len(scene.signal[CLOSE_SCORE]) == count
     assert all(torch.isfinite(value).all() for value in scene.splats.values())
     assert torch.isfinite(scene.signal[CLOSE_SCORE]).all()
+    refreshes = tmp_path / REFRESH_LOG_NAME
+    if not refresh_every:
+        assert not refreshes.exists()
+        return
+    assert len(scene.signal[WINDOW_SCALE]) == count
+    assert ((scene.signal[CLOSE_SCORE] >= 0) & (scene.signal[CLOSE_SCORE] <= 1)).all()
+    records = [json.loads(line) for line in refreshes.read_text().splitlines()]
+    assert [record["step"] for record in records] == [49, 99, 149, 199]
+    assert all(0 < record["seen_fraction"] <= 1 for record in records)
