@@ -135,7 +135,7 @@ $S $W metadata                   # diagnostics only: observation_scale_mcmc_meta
 $S $W smoke  --cache_images_gpu  # D0 and D2, 6,000 iterations: observation_scale_mcmc_smoke/
 $S $W seeds  --cache_images_gpu  # D0 and D2 at random_seed 42, 43, 44: observation_scale_mcmc/
 $S $W matrix --cache_images_gpu  # adds D1 and D3; finished runs are skipped by name
-$S $W strong cap_max=10000000 --cache_images_gpu  # D5, strength 4.0, and D6, refreshed; one seed
+$S $W strong cap_max=10000000 --cache_images_gpu  # D4 (2.0) and D5 (4.0) at 3 seeds, D6 (4.0, refreshed)
 $S $W renders                    # held-out renders with images, for the close and far views
 ```
 
