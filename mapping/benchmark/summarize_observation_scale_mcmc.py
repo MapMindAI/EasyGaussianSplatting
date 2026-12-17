@@ -3,8 +3,9 @@
 
 Per-view PSNR, SSIM, and LPIPS of every run under a sweep directory, split
 into close, medium, and far views (terciles of each view's median SfM depth),
-cube faces, and flights, each compared view by view with the baseline run;
-then relocation statistics, cost, and model geometry. See
+cube faces, and flights, each compared view by view with the baseline run of
+the same seed and averaged over seeds; then relocation statistics, cost, and
+model geometry. See
 doc/observation_scale_mcmc.md.
 """
 
@@ -83,14 +84,28 @@ def view_groups(images, depths, flights):
 
 
 def compare(run, baseline, images):
-    """Mean metrics of `run` on `images` and its per-view PSNR change from `baseline`."""
+    """Mean metrics of `run` on `images`, their mean per-view change from `baseline`,
+    and the views whose PSNR did not drop."""
     shared = [image for image in images if image in run and image in baseline]
     if not shared:
         return None
     row = {name: float(np.mean([run[image][name] for image in shared])) for name in METRICS}
-    change = np.array([run[image]["psnr"] - baseline[image]["psnr"] for image in shared])
-    row.update(views=len(shared), change=float(change.mean()), not_worse=int((change >= 0).sum()))
+    row.update({f"{name}_change": float(np.mean([run[image][name] - baseline[image][name] for image in shared]))
+                for name in METRICS})
+    psnr_change = np.array([run[image]["psnr"] - baseline[image]["psnr"] for image in shared])
+    row.update(views=len(shared), change=row["psnr_change"], not_worse=int((psnr_change >= 0).sum()))
     return row
+
+
+def seed_of(name):
+    match = SEED_SUFFIX.search(name)
+    return match.group(0) if match else ""
+
+
+def matching_baseline(name, baseline_name, runs):
+    """The baseline run with `name`'s seed, else the baseline run itself."""
+    paired = baseline_name + seed_of(name)
+    return paired if paired in runs else baseline_name
 
 
 def number(value, digits=3):
@@ -99,19 +114,34 @@ def number(value, digits=3):
 
 def metric_section(runs, baseline_name, stats_path, depths, flights):
     per_image = {name: read_per_image(run_dir / stats_path) for name, run_dir in runs.items()}
-    baseline = per_image.get(baseline_name) or {}
-    if not baseline:
+    if not per_image.get(baseline_name):
         return "No baseline metrics yet.\n"
-    groups = view_groups(sorted(baseline), depths, flights)
-    rows = []
+    groups = view_groups(sorted(per_image[baseline_name]), depths, flights)
+    baseline_configuration = SEED_SUFFIX.sub("", baseline_name)
+    rows, paired_rows = [], []
     for label, images in groups.items():
+        configurations = {}
         for name in runs:
-            row = compare(per_image[name], baseline, images)
+            baseline = matching_baseline(name, baseline_name, runs)
+            row = compare(per_image[name], per_image[baseline], images)
             if row is None:
                 continue
-            rows.append([label, name, row["views"], number(row["psnr"], 2), number(row["ssim"], 4),
+            rows.append([label, name, baseline, row["views"], number(row["psnr"], 2), number(row["ssim"], 4),
                          number(row["lpips"], 4), f"{row['change']:+.2f} ({row['not_worse']}/{row['views']})"])
-    return table(["Views", "Run", "Count", "PSNR ↑", "SSIM ↑", "LPIPS ↓", "PSNR change (not worse)"], rows) + "\n"
+            if SEED_SUFFIX.sub("", name) != baseline_configuration:
+                configurations.setdefault(SEED_SUFFIX.sub("", name), []).append(row)
+        for configuration, seeds in configurations.items():
+            paired_rows.append([
+                label, configuration, len(seeds),
+                f"{np.mean([row['psnr_change'] for row in seeds]):+.2f}",
+                " ".join(f"{row['psnr_change']:+.2f}" for row in seeds),
+                f"{np.mean([row['ssim_change'] for row in seeds]):+.4f}",
+                f"{np.mean([row['lpips_change'] for row in seeds]):+.4f}"])
+    paired = ("Change from the same-seed baseline, averaged over seeds.\n\n" + table(
+        ["Views", "Configuration", "Seeds", "PSNR change", "Per seed", "SSIM change", "LPIPS change"],
+        paired_rows) + "\n\n") if paired_rows else ""
+    return paired + table(["Views", "Run", "Baseline", "Count", "PSNR ↑", "SSIM ↑", "LPIPS ↓",
+                           "PSNR change (not worse)"], rows) + "\n"
 
 
 def relocation_summary(run_dir):
@@ -124,15 +154,16 @@ def relocation_summary(run_dir):
     relocated = np.array([record["relocated"] for record in records], dtype=float)
 
     def weighted(key):
+        if any(key not in record for record in records):
+            return None
         return float(np.average([record[key] for record in records], weights=relocated))
 
     return {
         "events": len(records),
         "relocated": int(relocated.sum()),
-        "eligible_close": weighted("eligible_close_score_mean"),
-        "sampled_close": weighted("sampled_close_score_mean"),
-        "eligible_top": weighted("eligible_top_decile_fraction"),
-        "sampled_top": weighted("sampled_top_decile_fraction"),
+        **{f"{draw}_{statistic}": weighted(f"{draw}_{key}")
+           for draw in ("opacity_drawn", "weight_drawn", "sampled")
+           for statistic, key in (("close", "close_score_mean"), ("top", "top_decile_fraction"))},
         "unique_fraction": float(np.sum([record["unique_parents"] for record in records]) / relocated.sum()),
         "seconds": float(np.mean([record["seconds"] for record in records])),
         "population": records[-1]["population_close_score_histogram"],
@@ -144,17 +175,20 @@ def relocation_section(runs):
     for name, run_dir in runs.items():
         summary = relocation_summary(run_dir)
         if summary is None:
-            rows.append([name] + ["—"] * 8)
+            rows.append([name] + ["—"] * 9)
             continue
         population = np.array(summary["population"], dtype=float)
+        lift = (summary["weight_drawn_close"] / summary["opacity_drawn_close"]
+                if summary["opacity_drawn_close"] else None)
         rows.append([name, summary["events"], f"{summary['relocated']:,}",
-                     f"{summary['eligible_close']:.3f} → {summary['sampled_close']:.3f}",
-                     f"{summary['eligible_top']:.3f} → {summary['sampled_top']:.3f}",
+                     " → ".join(number(summary[f"{draw}_close"]) for draw in ("opacity_drawn", "weight_drawn", "sampled")),
+                     number(lift),
+                     " → ".join(number(summary[f"{draw}_top"]) for draw in ("opacity_drawn", "weight_drawn", "sampled")),
                      f"{summary['unique_fraction']:.3f}", f"{summary['seconds']:.3f}",
                      f"{population[-2:].sum() / population.sum():.3f}",
                      " ".join(f"{value / population.sum():.2f}" for value in population)])
-    return table(["Run", "Events", "Relocated", "Close score: eligible → sampled",
-                  "Top decile: eligible → sampled", "Unique parents / relocated",
+    return table(["Run", "Events", "Relocated", "Close score: MCMC → prior → sampled", "Lift over MCMC",
+                  "Top decile: MCMC → prior → sampled", "Unique parents / relocated",
                   "Seconds per event", "Final share ≥ 0.8", "Final close-score histogram (10 bins)"],
                  rows) + "\n"
 
@@ -223,12 +257,14 @@ def build_report(sweep_dir, baseline_name, depths, flights, report_path, render_
         raise SystemExit(f"no baseline run {baseline_name} under {sweep_dir}")
     runs = {baseline_name: runs.pop(baseline_name), **runs}
     sections = [f"# Closest-observation-scale MCMC: `{sweep_dir}`\n",
-                f"PSNR change is the mean per-view difference from `{baseline_name}`; distance terciles "
+                f"Changes are mean per-view differences from `{baseline_name}` with the run's seed; distance terciles "
                 "split each evaluation's views by the median depth of the SfM points they see.\n"]
     for title, stats_path in EVALUATIONS:
         sections += [f"## {title}\n", metric_section(runs, baseline_name, stats_path, depths, flights)]
-    sections += ["## Relocation\n", "Weighted by relocated count over every event. Top decile: close "
-                 "score 1, the 10% of initial Gaussians seen from closest.\n", relocation_section(runs),
+    sections += ["## Relocation\n", "Weighted by relocated count over every event. MCMC and prior: a parent's "
+                 "expected value when drawn by opacity, as upstream does, and by the prior's weight; sampled: "
+                 "the parents drawn. Top decile: close score 1, the 10% of initial Gaussians seen from "
+                 "closest.\n", relocation_section(runs),
                  "## Cost and geometry\n", cost_section(runs), seed_section(runs, "stats"),
                  visual_section(runs, baseline_name, render_dir, depths, report_path)]
     return "\n".join(section for section in sections if section)

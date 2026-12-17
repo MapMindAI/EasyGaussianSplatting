@@ -195,6 +195,8 @@ def test_repeated_refinement_keeps_state_aligned_and_logs_each_relocation(tmp_pa
     for record in records:
         assert record["relocated"] >= 50 and record["unique_parents"] > 0
         assert 1 <= record["maximum_weight_multiplier"] <= 1.5
+        # The weight rises with the score, so drawing by it can only raise the expected score.
+        assert record["weight_drawn_close_score_mean"] >= record["opacity_drawn_close_score_mean"] - 1e-6
         assert sum(record["population_close_score_histogram"]) == record["gaussians"]
     assert all(torch.isfinite(value).all() for value in scene.splats.values())
 

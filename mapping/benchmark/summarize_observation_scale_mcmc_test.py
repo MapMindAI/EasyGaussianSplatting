@@ -1,6 +1,12 @@
 import json
 
-from mapping.benchmark.summarize_observation_scale_mcmc import compare, main, parse_flight, view_groups
+from mapping.benchmark.summarize_observation_scale_mcmc import (
+    compare,
+    main,
+    matching_baseline,
+    parse_flight,
+    view_groups,
+)
 
 IMAGES = [f"{face}/{frame:06d}.jpg" for frame in range(3) for face in ("front", "down")]
 
@@ -26,6 +32,14 @@ def test_comparison_is_view_by_view():
     run = {image: {"psnr": 20.0 + index % 2, "ssim": 0.5, "lpips": 0.3} for index, image in enumerate(IMAGES)}
     row = compare(run, baseline, IMAGES[:4])
     assert row["views"] == 4 and row["change"] == 0.5 and row["not_worse"] == 4
+    assert row["ssim_change"] == 0 and row["lpips_change"] == 0
+
+
+def test_runs_pair_with_the_baseline_of_their_seed():
+    runs = {"D0_baseline": None, "D0_baseline_seed43": None}
+    assert matching_baseline("D2_strength_0.5_seed43", "D0_baseline", runs) == "D0_baseline_seed43"
+    assert matching_baseline("D2_strength_0.5_seed44", "D0_baseline", runs) == "D0_baseline"
+    assert matching_baseline("D2_strength_0.5", "D0_baseline", runs) == "D0_baseline"
 
 
 def write_run(directory, psnr, relocations=()):
@@ -39,18 +53,25 @@ def write_run(directory, psnr, relocations=()):
 
 
 def test_report_compares_runs_and_relocation(tmp_path):
-    record = {"relocated": 10, "eligible_close_score_mean": 0.4, "sampled_close_score_mean": 0.5,
-              "eligible_top_decile_fraction": 0.1, "sampled_top_decile_fraction": 0.15,
+    record = {"relocated": 10, "opacity_drawn_close_score_mean": 0.4, "weight_drawn_close_score_mean": 0.48,
+              "sampled_close_score_mean": 0.5, "opacity_drawn_top_decile_fraction": 0.1,
+              "weight_drawn_top_decile_fraction": 0.14, "sampled_top_decile_fraction": 0.15,
               "unique_parents": 9, "seconds": 0.2, "population_close_score_histogram": [1] * 10}
+    old_record = {key: value for key, value in record.items() if not key.startswith(("opacity", "weight"))}
     write_run(tmp_path / "D0_baseline", 20.0)
+    write_run(tmp_path / "D0_baseline_seed43", 20.1)
+    write_run(tmp_path / "D0_baseline_seed44", 20.9)
     write_run(tmp_path / "D2_strength_0.5", 20.5, [record, record])
-    write_run(tmp_path / "D2_strength_0.5_seed43", 20.3)
+    write_run(tmp_path / "D2_strength_0.5_seed43", 20.3, [old_record])
     write_run(tmp_path / "D2_strength_0.5_seed44", 20.7)
     depths = tmp_path / "views.csv"
     depths.write_text("image,median_depth\n" + "".join(f"{image},{index}\n" for index, image in enumerate(IMAGES)))
     main([str(tmp_path), "--view-depths", str(depths), "--flight", "all_frames=0-2"])
     report = (tmp_path / "report.md").read_text()
-    assert "| all | D2_strength_0.5 | 6 | 23.00 | 0.8000 | 0.2000 | +0.50 (6/6) |" in report
+    assert "| all | D2_strength_0.5 | D0_baseline | 6 | 23.00 | 0.8000 | 0.2000 | +0.50 (6/6) |" in report
+    assert "| all | D2_strength_0.5_seed43 | D0_baseline_seed43 | 6 | 22.80 | 0.8000 | 0.2000 | +0.20 (6/6) |" in report
+    assert "| all | D2_strength_0.5 | 3 | +0.17 | +0.50 +0.20 -0.20 | +0.0000 | +0.0000 |" in report
     assert "flight all_frames" in report
-    assert "| D2_strength_0.5 | 2 | 20 | 0.400 → 0.500 | 0.100 → 0.150 | 0.900 | 0.200 | 0.200 |" in report
+    assert "| D2_strength_0.5 | 2 | 20 | 0.400 → 0.480 → 0.500 | 1.200 | 0.100 → 0.140 → 0.150 | 0.900 |" in report
+    assert "| D2_strength_0.5_seed43 | 1 | 10 | — → — → 0.500 | — | — → — → 0.150 |" in report
     assert "| D2_strength_0.5 | 3 | 23.000 | 0.163 |" in report

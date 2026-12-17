@@ -108,11 +108,19 @@ class ObservationScaleMCMCStrategy(MCMCStrategy):
         weights = relocation_weights(opacities, scores, self.observation_scale_strength)
         eligible = ~dead_mask
         eligible_count = len(opacities) - count
+        top = (scores >= 1).float()
+        # Exact expectations of a parent's score: upstream draws by opacity, this strategy by weight.
+        opacity_draw = opacities * eligible
+        weight_draw = weights * eligible
         eligible_statistics = torch.stack([
             (scores * eligible).sum() / eligible_count,
             scores[eligible].median(),
-            ((scores >= 1) & eligible).sum() / eligible_count,
+            (top * eligible).sum() / eligible_count,
             scores.masked_fill(dead_mask, 0).max(),
+            (opacity_draw * scores).sum() / opacity_draw.sum(),
+            (opacity_draw * top).sum() / opacity_draw.sum(),
+            (weight_draw * scores).sum() / weight_draw.sum(),
+            (weight_draw * top).sum() / weight_draw.sum(),
         ])
         synchronize = torch.cuda.synchronize if opacities.is_cuda else (lambda: None)
         synchronize()
@@ -127,8 +135,8 @@ class ObservationScaleMCMCStrategy(MCMCStrategy):
             torch.stack([sampled.mean(), (sampled >= 1).float().mean(), opacities[parents].mean()]),
             histogram(sampled), histogram(scores),
         ]).tolist()
-        (eligible_mean, eligible_median, eligible_top, eligible_max, sampled_mean, sampled_top,
-         sampled_opacity) = statistics[:7]
+        (eligible_mean, eligible_median, eligible_top, eligible_max, opacity_mean, opacity_top,
+         weight_mean, weight_top, sampled_mean, sampled_top, sampled_opacity) = statistics[:11]
         record = {
             "step": self.current_step,
             "relocated": count,
@@ -136,13 +144,17 @@ class ObservationScaleMCMCStrategy(MCMCStrategy):
             "eligible_close_score_mean": eligible_mean,
             "eligible_close_score_median": eligible_median,
             "eligible_top_decile_fraction": eligible_top,
+            "opacity_drawn_close_score_mean": opacity_mean,
+            "opacity_drawn_top_decile_fraction": opacity_top,
+            "weight_drawn_close_score_mean": weight_mean,
+            "weight_drawn_top_decile_fraction": weight_top,
             "sampled_close_score_mean": sampled_mean,
             "sampled_top_decile_fraction": sampled_top,
             "sampled_opacity_mean": sampled_opacity,
             "maximum_weight_multiplier": 1 + self.observation_scale_strength * eligible_max,
             "unique_parents": torch.unique(parents).numel(),
-            "sampled_close_score_histogram": [int(value) for value in statistics[7:7 + HISTOGRAM_BINS]],
-            "population_close_score_histogram": [int(value) for value in statistics[7 + HISTOGRAM_BINS:]],
+            "sampled_close_score_histogram": [int(value) for value in statistics[11:11 + HISTOGRAM_BINS]],
+            "population_close_score_histogram": [int(value) for value in statistics[11 + HISTOGRAM_BINS:]],
             "seconds": round(seconds, 4),
         }
         with self.log_path.open("a") as stream:

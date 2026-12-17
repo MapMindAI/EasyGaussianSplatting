@@ -77,7 +77,7 @@ In the result directory:
 | --- | --- |
 | `observation_scale.json` | Gaussian, camera, and capture-position counts; group sizes and tolerance; filename grouping (`<face>/<frame>.jpg` without the face) against position grouping; observed fraction and lookups per Gaussian; closest-depth and scale percentiles in COLMAP units; close-score histogram; seconds; added peak RSS and GPU bytes; and `track_check` |
 | `observation_scale_views.csv` | Each image's median SfM-point depth, which the report splits views by |
-| `observation_scale_relocation.jsonl` | Per relocation: step, relocated count, eligible and sampled close scores, top-decile fractions (score 1: the closest 10% of initial Gaussians), sampled opacity, largest weight multiplier, unique parents, close-score histograms of the parents and the population, seconds |
+| `observation_scale_relocation.jsonl` | Per relocation: step, relocated count, close scores and top-decile fractions of the eligible Gaussians, of a parent drawn by opacity (upstream MCMC) and by the prior's weight (both exact expectations), and of the parents drawn (score 1: the closest 10% of initial Gaussians), sampled opacity, largest weight multiplier, unique parents, close-score histograms of the parents and the population, seconds |
 
 `track_check` projects every SfM point into the training images its COLMAP
 track lists. `track_observations_in_frustum` near 1 confirms the projection
@@ -130,8 +130,10 @@ a report alone with `python3 -m mapping.benchmark.summarize_observation_scale_mc
 <sweep> --view-depths <metadata views csv>`. The report (`summarize_observation_scale_mcmc.py`) gives PSNR, SSIM,
 and LPIPS on the 108 held-out views and on every 8th view, split into
 close, medium, and far terciles by median SfM depth, cube faces (`down` is the
-downward view), and flights, each with the per-view PSNR change from D0; the
-relocation statistics; Gaussian count, wall and training hours, peak GPU
+downward view), and flights, each run compared view by view with the D0 run of
+its seed and each configuration's change averaged over seeds; the relocation
+statistics, measured against opacity-drawn MCMC rather than the unweighted
+eligible mean; Gaussian count, wall and training hours, peak GPU
 memory, prior seconds, render time per view, and median Gaussian radius; the
 spread over seeds; and links to the closest and farthest held-out renders. The
 flight ranges assume Wuxi's videos are numbered in name order.
