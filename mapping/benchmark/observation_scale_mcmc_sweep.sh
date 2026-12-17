@@ -8,6 +8,7 @@
 #   smoke     D0 and D2 for 6000 iterations, into <workspace>/observation_scale_mcmc_smoke
 #   seeds     D0 and D2 at random_seed 42, 43, and 44, into <workspace>/observation_scale_mcmc
 #   matrix    D0-D3 below, beside the seed runs; D0 and D2 are already done
+#   strong    D4 and D5, strengths 2.0 and 4.0, at random_seed 42, 43, and 44, beside the seed runs
 #   renders   held-out renders with images of every run, for the report's close and far views
 # The base is gsplat_train_large.proto.txt with the Wuxi grid sweep's best
 # learning rates; field=value arguments replace any value, for every run, in a
@@ -17,7 +18,7 @@
 # Example: observation_scale_mcmc_sweep.sh /data/wuxi_chongansi_complete seeds --cache_images_gpu
 set -euo pipefail
 
-USAGE="Usage: $0 <workspace> <metadata|smoke|seeds|matrix|renders> [parameters.proto.txt] [field=value...] [trainer flags...]"
+USAGE="Usage: $0 <workspace> <metadata|smoke|seeds|matrix|strong|renders> [parameters.proto.txt] [field=value...] [trainer flags...]"
 WORKSPACE_ARGUMENT=${1:?${USAGE}}
 PHASE=${2:?${USAGE}}
 source "$(dirname "${BASH_SOURCE[0]}")/sweep_common.sh"
@@ -74,6 +75,15 @@ case "${PHASE}" in
     for seed in 43 44; do
       RUNS+=("D0_baseline_seed${seed}|${OFF} random_seed=${seed}"
              "D2_strength_0.5_seed${seed}|$(on 0.5) random_seed=${seed}")
+    done
+    ;;
+  strong)
+    RUNS=()
+    for seed in 42 43 44; do
+      suffix="_seed${seed}"
+      if [ "${seed}" = 42 ]; then suffix=""; fi
+      RUNS+=("D4_strength_2.0${suffix}|$(on 2.0) random_seed=${seed}"
+             "D5_strength_4.0${suffix}|$(on 4.0) random_seed=${seed}")
     done
     ;;
   renders)
