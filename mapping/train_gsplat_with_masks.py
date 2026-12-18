@@ -6,8 +6,8 @@ ROI), so per-image masks are attached here instead: its __getitem__ is wrapped
 to load "<data_dir>/masks/<image_name>.png" alongside each image. Images
 listed in "<data_dir>/excluded_images.txt" (mapping/image_selection.py) are
 left out of both splits. Takes
-simple_trainer's own arguments, plus --job_parameters, --skip_render_images, and
---cache_images_gpu.
+simple_trainer's own arguments, plus --job_parameters, --skip_render_images,
+--cache_images_gpu, and --observation_scale_only (write the observation-scale diagnostics, then exit).
 """
 import concurrent.futures
 import functools
@@ -456,6 +456,7 @@ from mapping.backend.regularization import (  # noqa: E402
 from mapping.backend.pruning import (  # noqa: E402
     attach_pruning, load_training_mask, pruning_steps, validate_pruning,
 )
+from mapping.backend.observation_scale_mcmc import validate_observation_scale  # noqa: E402
 from gsplat_server.proto import gsplat_pb2  # noqa: E402
 from mapping.backend.world_frame import (  # noqa: E402
     capture_scene_transform,
@@ -525,6 +526,7 @@ def load_job_parameters():
         return None
     parameters = load_parameters(sys.argv[parameter_index + 1])
     validate_pruning(parameters)
+    validate_observation_scale(parameters)
     flags = [
         "--data_factor", str(parameters.data_factor),
         "--max_steps", str(parameters.iterations),
@@ -567,9 +569,28 @@ def skip_render_images(trainer_globals):
 original_cli = gsplat.distributed.cli
 
 
+def take_flag(name):
+    """Remove the flag `name` from sys.argv; whether it was there."""
+    if name not in sys.argv:
+        return False
+    sys.argv.remove(name)
+    return True
+
+
+def seed_trainer(trainer, seed):
+    """Seed the Runner with `seed` + local rank rather than simple_trainer's 42 + local rank."""
+    original = trainer["set_random_seed"]
+    trainer["set_random_seed"] = lambda _: original(seed + int(os.environ.get("LOCAL_RANK", 0)))
+
+
 def cli_with_configuration(function, configuration, verbose=False):
     if parameters is not None and pruning_steps(parameters):
         attach_pruning(function.__globals__, parameters)
+    if training and parameters.mcmc_observation_scale_enabled:
+        from mapping.backend.observation_scale_strategy import attach_observation_scale
+        attach_observation_scale(function.__globals__, parameters, observation_scale_only)
+    if parameters is not None:
+        seed_trainer(function.__globals__, parameters.random_seed)
     # simple_trainer's functions and classes are only reachable once
     # runpy has defined them, through the globals of its main.
     record_per_image_metrics(function.__globals__["Runner"])
@@ -583,12 +604,10 @@ def cli_with_configuration(function, configuration, verbose=False):
 
 
 gsplat.distributed.cli = cli_with_configuration
-render_images_skipped = "--skip_render_images" in sys.argv
-if render_images_skipped:
-    sys.argv.remove("--skip_render_images")
-if "--cache_images_gpu" in sys.argv:
+render_images_skipped = take_flag("--skip_render_images")
+observation_scale_only = take_flag("--observation_scale_only")
+if take_flag("--cache_images_gpu"):
     # simple_trainer preloads under --cache_images; cache_encoded_images decides what.
-    sys.argv.remove("--cache_images_gpu")
     if "--cache_images" not in sys.argv:
         sys.argv.append("--cache_images")
     cache_encoded_images(Dataset)
@@ -607,6 +626,8 @@ if parameters is None or masking_enabled(parameters):
     attach_masks(Dataset)
 # A --ckpt run only evaluates: the checkpoint replaces the seed, and there is no loss.
 training = parameters is not None and "--ckpt" not in sys.argv
+if observation_scale_only and not (training and parameters.mcmc_observation_scale_enabled):
+    sys.exit("--observation_scale_only needs a training run with mcmc_observation_scale_enabled")
 if training and depth_loss_enabled(parameters):
     # After attach_masks, so caching the depths reads the cached masks.
     attach_depths(Dataset, DepthFilter(min_confidence=parameters.depth_min_confidence))
