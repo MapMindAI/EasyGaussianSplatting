@@ -143,8 +143,8 @@ def error_map(render, truth, valid, detail_weight):
 def attribute_errors(info, pixel_error, pixel_valid, error_sum, coverage_sum):
     """Add each Gaussian's T·α-weighted error and T·α over one view's valid pixels to the sums.
 
-    Back-propagates the error map, zero where invalid, through a two-channel
-    render of the view's own projection (`info`, from training's rasterization
+    Back-propagates the error map, zero where invalid, through a render of ones
+    from the view's own projection (`info`, from training's rasterization
     with one camera): d(Σ_p g_p·C_p)/dc_i = Σ_p g_p·w_ip, with w_ip the
     compositing weight. Returns a boolean mask of the Gaussians with weight.
     """
@@ -152,7 +152,8 @@ def attribute_errors(info, pixel_error, pixel_valid, error_sum, coverage_sum):
     from gsplat.cuda._wrapper import rasterize_to_pixels
 
     means2d = info["means2d"].detach()
-    channels = torch.ones(*means2d.shape[:-1], 2, device=means2d.device, requires_grad=True)
+    # Three channels, as the image's gsplat build compiles only 3 and 4; the third is unused.
+    channels = torch.ones(*means2d.shape[:-1], 3, device=means2d.device, requires_grad=True)
     packed = info.get("gaussian_ids") is not None
     with torch.enable_grad():
         render, _ = rasterize_to_pixels(
@@ -160,7 +161,8 @@ def attribute_errors(info, pixel_error, pixel_valid, error_sum, coverage_sum):
             info["width"], info["height"], info["tile_size"], info["isect_offsets"], info["flatten_ids"],
             packed=packed,
         )
-        gradient = torch.stack([torch.where(pixel_valid, pixel_error, 0), pixel_valid.float()], dim=-1)
+        gradient = torch.stack([torch.where(pixel_valid, pixel_error, 0), pixel_valid.float(),
+                                torch.zeros_like(pixel_error)], dim=-1)
         (weights,) = torch.autograd.grad(render, channels, grad_outputs=gradient.expand_as(render))
     if packed:
         error_sum.index_add_(0, info["gaussian_ids"], weights[:, 0])

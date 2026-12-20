@@ -61,7 +61,7 @@ MCMC's own refinement:
    rescales the term to the view's mean RGB error. A gradient counts only where
    its whole 3×3 neighbourhood is unmasked and inside the image.
 3. Attribute it to the view's Gaussians by compositing weight
-   `w = T·α`: render ones in two channels from the step's projection and
+   `w = T·α`: render ones from the step's projection and
    back-propagate `(error, 1)` on valid pixels. Each Gaussian's channel
    gradients are `Σ_p w·error` and `Σ_p w`, added to its `error_sum` and
    `coverage_sum`. One extra forward and backward rasterization per step; no
@@ -143,8 +143,9 @@ training view is saved as `step<N>_*.png`:
 ## Cost
 
 Three per-Gaussian sums stay resident through refinement: 270 MB at 30M
-Gaussians. Each attributed step adds a two-channel forward and backward
-rasterization, whose backward allocates gradients for the projected means,
+Gaussians. Each attributed step adds a three-channel forward and backward
+rasterization (the image's gsplat build compiles only 3 and 4 channels), whose
+backward allocates gradients for the projected means,
 conics, and opacities (about 1 GB at 30M, freed at once). Engineering targets:
 under 15 % training time and under 1 GB extra peak at 30M. Check both in the
 smoke run before trusting a quality result.
