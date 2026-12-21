@@ -21,6 +21,7 @@ strategy: STRATEGY_MCMC
 mcmc_detail_split_enabled: true
 mcmc_detail_split_fraction: 0.5      # share of each refinement's dead rows that splits take
 mcmc_detail_split_min_radius: 4      # pixels; R_min
+mcmc_detail_split_max_radius: 0      # pixels; R_max, 0 for uncapped
 mcmc_detail_split_close_weight: 1    # lambda
 mcmc_detail_split_offset: 0.45       # d, in longest-axis scales
 random_seed: 42                      # simple_trainer's own seed
@@ -50,8 +51,13 @@ observations and `C` its largest observation scale's log, mapped from its
 10th–90th percentile over the observed Gaussians onto [0, 1]:
 
 ```text
-S = Ḡ · max(0, R̄ − R_min) · (1 + λ·C)
+S = Ḡ · max(0, min(R̄, R_max) − R_min) · (1 + λ·C)
 ```
+
+Uncapped, the radius term picks the parents: in the 10M seed runs they averaged
+114 px against 17.5 px for the eligible Gaussians, mostly sky and far
+background, and PSNR fell 0.3 dB. `R_max` stops the score growing with
+footprint, so it ranks by gradient above `R_max`.
 
 **Selection.** Of the `D` dead rows, `fraction · D` go to splits, at most one
 per eligible Gaussian: those with `S > 0` whose children would stay above
@@ -101,18 +107,21 @@ S=mapping/benchmark/detail_split_mcmc_sweep.sh
 $S $W smoke  --cache_images_gpu
 $S $W seeds  --cache_images_gpu
 $S $W matrix --cache_images_gpu
+$S $W cap    --cache_images_gpu
 ```
 
-| Run | Fraction | `R_min` | λ |
-| --- | --- | --- | --- |
-| `S0_baseline` | off | — | — |
-| `S1_fraction_0.25` | 0.25 | 4 | 1 |
-| `S2_fraction_0.5` | 0.5 | 4 | 1 |
-| `S3_fraction_1.0` | 1 | 4 | 1 |
-| `S4_close_weight_0` | 0.5 | 4 | 0 |
+| Run | Fraction | `R_min` | `R_max` | λ |
+| --- | --- | --- | --- | --- |
+| `S0_baseline` | off | — | — | — |
+| `S1_fraction_0.25` | 0.25 | 4 | — | 1 |
+| `S2_fraction_0.5` | 0.5 | 4 | — | 1 |
+| `S3_fraction_1.0` | 1 | 4 | — | 1 |
+| `S4_close_weight_0` | 0.5 | 4 | — | 0 |
+| `S5_max_radius_32` | 0.5 | 4 | 32 | 1 |
+| `S6_max_radius_8` | 0.5 | 4 | 8 | 1 |
 
 `smoke` runs S0 and S2 for 6,000 iterations; `seeds` runs them at seeds 42,
-43, and 44; `matrix` adds S1, S3, and S4 at seed 42. Add `field=value`
+43, and 44; `matrix` adds S1, S3, and S4 and `cap` adds S5 and S6, at seed 42. Add `field=value`
 arguments to change every run, such as `cap_max=10000000`; each set trains
 into its own directory, such as `detail_split_mcmc_cap_max_10000000`. Plain
 MCMC baselines from #94's sweep with the same overrides can be linked in as

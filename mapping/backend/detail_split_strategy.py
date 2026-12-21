@@ -36,6 +36,7 @@ class DetailSplitMCMCStrategy(MCMCStrategy):
 
     detail_split_fraction: float = 0.5
     detail_split_min_radius: float = 4.0
+    detail_split_max_radius: float = 0.0
     detail_split_close_weight: float = 1.0
     detail_split_offset: float = 0.45
 
@@ -44,6 +45,7 @@ class DetailSplitMCMCStrategy(MCMCStrategy):
         replacement = cls(**{field.name: getattr(strategy, field.name) for field in fields(strategy)},
                           detail_split_fraction=parameters.mcmc_detail_split_fraction,
                           detail_split_min_radius=parameters.mcmc_detail_split_min_radius,
+                          detail_split_max_radius=parameters.mcmc_detail_split_max_radius,
                           detail_split_close_weight=parameters.mcmc_detail_split_close_weight,
                           detail_split_offset=parameters.mcmc_detail_split_offset)
         replacement.log_path = Path(log_path)
@@ -73,7 +75,8 @@ class DetailSplitMCMCStrategy(MCMCStrategy):
         if not dead_count or self.sums is None:
             return super()._relocate_gs(params, optimizers, binoms, scene=scene)
         start = time.monotonic()
-        score, close = split_scores(self.sums, self.detail_split_min_radius, self.detail_split_close_weight)
+        score, close = split_scores(self.sums, self.detail_split_min_radius, self.detail_split_max_radius,
+                                    self.detail_split_close_weight)
         # A child below min_opacity would be dead at once.
         eligible = (score > 0) & (opacities * CHILD_OPACITY > self.min_opacity)
         eligible_count = int(eligible.sum())

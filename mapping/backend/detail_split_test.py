@@ -34,6 +34,7 @@ def test_defaults_are_off_and_valid():
     {"mcmc_detail_split_fraction": 0},
     {"mcmc_detail_split_fraction": 1.5},
     {"mcmc_detail_split_min_radius": -1},
+    {"mcmc_detail_split_max_radius": 4},
     {"mcmc_detail_split_close_weight": -1},
     {"mcmc_detail_split_offset": 0},
     {"mcmc_detail_split_offset": 1},
@@ -119,8 +120,10 @@ def test_scores_need_a_footprint_above_the_minimum_and_favour_close_views():
     assert sums.closest.tolist() == [10, 10, 1000, 0]
     gradient, radius = sums.means()
     assert gradient[2] == 2 and radius[2] == 10
-    score, close = split_scores(sums, min_radius=4, close_weight=0)
+    score, close = split_scores(sums, min_radius=4, max_radius=0, close_weight=0)
     assert score.tolist() == [0, 6, 12, 0]
-    weighted, _ = split_scores(sums, min_radius=4, close_weight=1)
+    capped, _ = split_scores(sums, min_radius=4, max_radius=6, close_weight=0)
+    assert capped.tolist() == [0, 2, 4, 0]
+    weighted, _ = split_scores(sums, min_radius=4, max_radius=0, close_weight=1)
     assert weighted[2] == pytest.approx(12 * (1 + close[2].item()))
     assert close[2] == 1

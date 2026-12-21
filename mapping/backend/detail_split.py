@@ -30,6 +30,9 @@ def validate_detail_split(parameters):
         raise ValueError("mcmc_detail_split_fraction must be in (0, 1]")
     if not parameters.mcmc_detail_split_min_radius >= 0:
         raise ValueError("mcmc_detail_split_min_radius must be nonnegative")
+    maximum = parameters.mcmc_detail_split_max_radius
+    if maximum and not maximum > parameters.mcmc_detail_split_min_radius:
+        raise ValueError("mcmc_detail_split_max_radius must be 0 or above mcmc_detail_split_min_radius")
     if not parameters.mcmc_detail_split_close_weight >= 0:
         raise ValueError("mcmc_detail_split_close_weight must be nonnegative")
     if not 0 < parameters.mcmc_detail_split_offset < 1:
@@ -136,9 +139,12 @@ def close_scores(closest):
     return scores
 
 
-def split_scores(sums, min_radius, close_weight):
-    """(score, close score): mean gradient · max(0, mean radius - min_radius) · (1 + close_weight · close)."""
+def split_scores(sums, min_radius, max_radius, close_weight):
+    """(score, close score): mean gradient · max(0, min(mean radius, max_radius) - min_radius)
+    · (1 + close_weight · close); max_radius 0 leaves the radius uncapped."""
     gradient, radius = sums.means()
+    if max_radius:
+        radius = radius.clamp(max=max_radius)
     close = close_scores(sums.closest)
     return gradient * (radius - min_radius).clamp(min=0) * (1 + close_weight * close), close
 

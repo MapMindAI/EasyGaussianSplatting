@@ -143,7 +143,9 @@ message JobParameters {
   float mcmc_detail_split_fraction = 67;
   // Mean projected radius, in pixels, at or below which a Gaussian is never split.
   float mcmc_detail_split_min_radius = 68;
-  // lambda in score = gradient * (radius - min_radius) * (1 + lambda * close_score).
+  // Projected radius, in pixels, above which the score stops growing; 0 leaves it uncapped.
+  float mcmc_detail_split_max_radius = 71;
+  // lambda in score = gradient * (min(radius, max_radius) - min_radius) * (1 + lambda * close_score).
   float mcmc_detail_split_close_weight = 69;
   // Each child's offset from the parent centre, in longest-axis scales; in (0, 1).
   float mcmc_detail_split_offset = 70;

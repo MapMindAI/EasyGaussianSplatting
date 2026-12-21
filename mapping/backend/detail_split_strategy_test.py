@@ -16,6 +16,7 @@ from mapping.backend.detail_split import (  # noqa: E402
 from mapping.backend.detail_split_strategy import DetailSplitMCMCStrategy  # noqa: E402
 
 PARAMETERS = SimpleNamespace(mcmc_detail_split_fraction=1, mcmc_detail_split_min_radius=4,
+                             mcmc_detail_split_max_radius=0,
                              mcmc_detail_split_close_weight=0, mcmc_detail_split_offset=0.45)
 
 

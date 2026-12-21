@@ -7,6 +7,7 @@
 #   smoke   S0 and S2 for 6000 iterations, into <workspace>/detail_split_mcmc_smoke
 #   seeds   S0 and S2 at random_seed 42, 43, and 44, into <workspace>/detail_split_mcmc
 #   matrix  S1, S3, and S4 below at seed 42, beside the seed runs
+#   cap     S5 and S6 below, radius capped, at seed 42, beside the seed runs
 # The base is gsplat_train_large.proto.txt with the Wuxi grid sweep's best
 # learning rates; field=value arguments replace any value, for every run, in a
 # sweep directory named after them, and arguments from the first --flag on go to
@@ -15,7 +16,7 @@
 # Example: detail_split_mcmc_sweep.sh /data/wuxi_chongansi_complete seeds cap_max=10000000 --cache_images_gpu
 set -euo pipefail
 
-USAGE="Usage: $0 <workspace> <smoke|seeds|matrix> [parameters.proto.txt] [field=value...] [trainer flags...]"
+USAGE="Usage: $0 <workspace> <smoke|seeds|matrix|cap> [parameters.proto.txt] [field=value...] [trainer flags...]"
 WORKSPACE_ARGUMENT=${1:?${USAGE}}
 PHASE=${2:?${USAGE}}
 source "$(dirname "${BASH_SOURCE[0]}")/sweep_common.sh"
@@ -39,7 +40,7 @@ done
 # The same base as the observation-scale sweep (#94), so its baselines can be linked here.
 BASE=(means_lr=0.0001 scales_lr=0.005 opacities_lr=0.002 mcmc_prune_every=0)
 OFF="mcmc_detail_split_enabled=false"
-# Usage: on [field=value...], over the shipped defaults: fraction 0.5, minimum radius 4, close weight 1.
+# Usage: on [field=value...], over the shipped defaults: fraction 0.5, radius 4 to uncapped, close weight 1.
 on() {
   echo "mcmc_detail_split_enabled=true $*"
 }
@@ -64,6 +65,12 @@ case "${PHASE}" in
       "S1_fraction_0.25|$(on mcmc_detail_split_fraction=0.25)"
       "S3_fraction_1.0|$(on mcmc_detail_split_fraction=1)"
       "S4_close_weight_0|$(on mcmc_detail_split_close_weight=0)"
+    )
+    ;;
+  cap)
+    RUNS=(
+      "S5_max_radius_32|$(on mcmc_detail_split_max_radius=32)"
+      "S6_max_radius_8|$(on mcmc_detail_split_max_radius=8)"
     )
     ;;
   *)
