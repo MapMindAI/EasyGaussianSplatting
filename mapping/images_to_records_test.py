@@ -76,3 +76,16 @@ def test_convert_workspace_carries_masks_depths_and_the_fusion_summary(tmp_path)
 def test_convert_workspace_refuses_a_workspace_without_files(tmp_path):
     with pytest.raises(SystemExit):
         convert_workspace(tmp_path)
+
+
+def test_convert_workspace_redoes_an_interrupted_conversion(tmp_path):
+    write_face(tmp_path / "images/front/000000.jpg")
+    (tmp_path / ".records_converting/images").mkdir(parents=True)
+    (tmp_path / ".records_converting/images/stale.data").write_bytes(b"partial")
+
+    convert_workspace(tmp_path)
+
+    assert not (tmp_path / ".records_converting").exists()
+    assert not (tmp_path / "records/images/stale.data").exists()
+    with RecordReader(image_record_path(tmp_path / "records", "front"), record_pb2.Image) as record:
+        assert record.names() == ["front/000000.jpg"]

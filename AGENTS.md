@@ -97,7 +97,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── image_records.py          # A workspace's image, mask, and depth records, and point colors.
 │   ├── image_records_test.py     # Point colors averaged over observations.
 │   ├── images_to_records.py      # An older workspace's image, mask, and depth files converted into records.
-│   ├── images_to_records_test.py # JPEG bytes, GPS, focal length, masks, and depths carried over.
+│   ├── images_to_records_test.py # JPEG bytes, GPS, focal length, masks, depths, and a redone interrupted conversion.
 │   ├── image_selection.py        # Images training leaves out: sparse coverage, repeated views.
 │   ├── image_selection_test.py   # Coverage, redundant views, and the dataset filter.
 │   ├── gps.py                    # Capture GPS as face EXIF, UTM priors, and map alignment.

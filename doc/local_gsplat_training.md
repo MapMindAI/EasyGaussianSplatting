@@ -50,7 +50,8 @@ Training works without masks. With `--job_parameters`, training and the depth
 cloud read them only when `mask_people` or `mask_sky` is set. Masks and depths
 always come from `<workspace>/records/`, whichever `--image_records` the images
 come from. `python3 -m mapping.images_to_records` converts an older workspace's
-`masks/` and `depths/` files into these records.
+`images/`, `masks/`, and `depths/` files into these records; `gsplat_train.sh`
+runs it when the workspace has `sparse/` and `images/` but no `records/`.
 
 ## Train
 

@@ -5,7 +5,8 @@ records under records/ the stages now write (mapping/image_records.py).
 images/<face>/*.jpg carry their EXIF GPS over, and masks/<image_name>.png
 their PNG, both bytes unchanged, so features, colors, and masks stay the same;
 depths/<image_name>.npz carry their depth and the fusion summary. The files
-are left in place.
+are left in place. A new records/ is written under another name and renamed
+when complete, so an interrupted conversion is redone rather than taken as done.
 """
 
 import argparse
@@ -95,7 +96,12 @@ def convert_files(directory, suffix, record_directory, message):
 
 
 def convert_workspace(workspace_path):
-    records_path = workspace_path / RECORDS_DIRECTORY
+    final_records_path = workspace_path / RECORDS_DIRECTORY
+    records_path = final_records_path
+    if not final_records_path.exists():
+        records_path = workspace_path / f".{RECORDS_DIRECTORY}_converting"
+        shutil.rmtree(records_path, ignore_errors=True)
+        records_path.mkdir()
     image_directory, mask_directory, depth_directory = (
         workspace_path / name for name in ("images", "masks", "depths")
     )
@@ -115,6 +121,7 @@ def convert_workspace(workspace_path):
         if (depth_directory / SUMMARY_NAME).exists():
             shutil.copy(depth_directory / SUMMARY_NAME, records_path / DEPTHS / SUMMARY_NAME)
         print(f"{count} depths")
+    records_path.rename(final_records_path)
 
 
 def main():

@@ -3,7 +3,9 @@
 #
 # Usage: scripts/gsplat_train.sh <workspace> [parameters.proto.txt] [result_dir] [field=value...] [trainer flags...]
 #
-# The workspace holds sparse/0/ and records/ or images/. The parameters file is layered over
+# The workspace holds sparse/0/ and records/, or images/ (with any masks/ and
+# depths/), which an older workspace without records/ has converted into
+# records/ first (mapping/images_to_records.py). The parameters file is layered over
 # config/gsplat_train_defaults.proto.txt, and each field=value
 # argument (text-format value, e.g. iterations=7000 or strategy=STRATEGY_DEFAULT)
 # replaces that field, wherever it appears in the arguments; mask_people and mask_sky
@@ -59,6 +61,10 @@ sys.stdout.write(parameters_to_complete_text(apply_overrides(load_parameters(sys
 # Every later stage reads the resolved parameters, overrides included.
 PARAMETERS_PATH="${RESULT_DIR}/cfg.proto.txt"
 
+if [[ -d "${WORKSPACE_PATH}/sparse" && -d "${WORKSPACE_PATH}/images" && ! -e "${WORKSPACE_PATH}/records" ]]; then
+  echo "Converting ${WORKSPACE_PATH}/images, masks, and depths into records"
+  python3 -m mapping.images_to_records --workspace_path "${WORKSPACE_PATH}"
+fi
 bash scripts/gsplat/gsplat_segment.sh "${WORKSPACE_PATH}" "${PARAMETERS_PATH}"
 # A --ckpt evaluation reads neither the depth seed nor the depth files.
 if [[ " ${TRAINER_FLAGS[*]} " != *" --ckpt "* ]]; then

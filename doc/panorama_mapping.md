@@ -159,7 +159,8 @@ wrong panoramas.
 older workspace's files into records: `images/<face>/*.jpg` into
 `records/images/`, copying the JPEG bytes unchanged and each face's EXIF GPS,
 and any `masks/` and `depths/` into `records/segmentations/` and
-`records/depths/`. The files stay in place.
+`records/depths/`. The files stay in place. `scripts/gsplat_train.sh` runs it
+on a workspace with `sparse/` and `images/` but no `records/`.
 
 ## Georeferencing with the capture's GPS
 
