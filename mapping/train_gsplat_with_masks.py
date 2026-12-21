@@ -229,8 +229,9 @@ def read_image_records(colmap_module, data_dir, records, factor):
     """Point gsplat's COLMAP loader at `records` in place of an image folder.
 
     The Parser checks, lists, and resizes "<data_dir>/images*" folders, then
-    reads every image by its path there; each such path is answered with the
-    record of the image name it ends in, downscaled by `factor` as it is read.
+    reads every image and its EXIF exposure by its path there; each such path is
+    answered with the record of the image name it ends in, the image downscaled
+    by `factor` as it is read.
     """
     module = vars(colmap_module)
     names = records.names()
@@ -242,13 +243,18 @@ def read_image_records(colmap_module, data_dir, records, factor):
         "exists": lambda path: path.startswith(image_folder) or os.path.exists(path),
     })})
 
-    def imread(path, **kwargs):
+    def jpeg(path):
         # The path's first part under data_dir is the images* folder.
-        name = "/".join(pathlib.PurePath(os.path.relpath(path, data_dir)).parts[1:])
-        with Image.open(io.BytesIO(records.read(name).jpeg)) as image:
+        return records.read("/".join(pathlib.PurePath(os.path.relpath(path, data_dir)).parts[1:])).jpeg
+
+    def imread(path, **kwargs):
+        with Image.open(io.BytesIO(jpeg(path))) as image:
             return np.array(downscaled(image, factor))
 
     with_imageio(module, imread=imread)
+    exif_module = module["compute_exposure_from_exif"].__globals__
+    piexif = exif_module["piexif"]
+    exif_module["piexif"] = types.SimpleNamespace(**{**vars(piexif), "load": lambda path: piexif.load(jpeg(path))})
 
 
 def open_records(parser_class, colmap_module, records_path):
