@@ -5,6 +5,7 @@ on:
     branches: ["master"]
     paths:
       - ".github/workflows/tests.yml"
+      - "common/**"
       - "gsplat_server/**"
       - "mapping/**"
       - "conftest.py"
@@ -14,6 +15,7 @@ on:
     branches: ["master"]
     paths:
       - ".github/workflows/tests.yml"
+      - "common/**"
       - "gsplat_server/**"
       - "mapping/**"
       - "conftest.py"
@@ -42,7 +44,7 @@ jobs:
       # The bindings are gitignored, so the tests need them generated first.
       # This image has no protoc, so the script uses grpcio-tools' copy.
       - name: Generate the proto bindings
-        run: bash gsplat_server/proto/build.sh
+        run: bash common/proto/build.sh
 
       - name: Run the tests
         run: pytest -q

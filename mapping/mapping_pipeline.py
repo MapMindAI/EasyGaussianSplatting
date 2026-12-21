@@ -199,6 +199,15 @@ def source_frame_fixes(workspace_path, video):
     return source, gps.sampled_fixes(video, fixes)
 
 
+def merged_frame_fixes(video_fixes):
+    """Every video's fixes by frame index, from source_frame_fixes results."""
+    return {
+        frame_index: fix
+        for found in video_fixes if found is not None
+        for frame_index, fix in found[1].items()
+    }
+
+
 def image_or_source_frame_fixes(workspace_path, video):
     """The video's reference-face EXIF fixes by frame index, else its SRT or
     LRV's, with their source; None without any."""
@@ -285,13 +294,10 @@ def run_database_stage(workspace_path, frame_rate, face_size, faces):
     videos = sampled_videos(video_paths, frame_rate)
     # Read once, for both the faces' EXIF and the position priors.
     video_fixes = [source_frame_fixes(workspace_path, video) for video in videos]
-    frame_fixes = {
-        frame_index: fix
-        for found in video_fixes if found is not None
-        for frame_index, fix in found[1].items()
-    }
     logging.info(f"Stage 1/4: cube-map database from {len(video_paths)} videos")
-    build_database(video_paths, workspace_path, frame_rate, face_size, faces, frame_fixes)
+    build_database(
+        video_paths, workspace_path, frame_rate, face_size, faces, merged_frame_fixes(video_fixes)
+    )
     database_path = workspace_path / "database.db"
     with pycolmap.Database.open(database_path) as database:
         if database.num_pose_priors():

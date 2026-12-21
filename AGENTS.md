@@ -13,6 +13,14 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │       ├── dev.dockerfile        # COLMAP, Insta360 SDK, ExifTool, FFmpeg, and gsplat.
 │       ├── jetson.dockerfile     # arm64 image: JetPack 6 CUDA and gsplat.
 │       └── installers/           # Docker image installation scripts.
+├── common/                       # Shared by the server and the mapping and training code.
+│   ├── proto/                    # Every proto, build.sh, and the generated bindings.
+│   │   ├── build.sh              # Generates the gitignored *_pb2*.py bindings.
+│   │   ├── gsplat.proto          # The gRPC service and JobParameters.
+│   │   └── record.proto          # Image, Depth, Segmentation, and the record index.
+│   └── record/                   # Per-face records of image, depth, and mask protos with an index.
+│       ├── recorder.py           # Record writer and random-access reader.
+│       └── recorder_test.py      # Round trips, empty messages, and interrupted writes.
 ├── data/                         # Local datasets and captures; not repo-managed (see §5).
 ├── doc/                          # Pipeline, tooling, and server guides.
 ├── gsplat_server/                # gRPC training server (see doc/gsplat_server.md).
@@ -23,7 +31,6 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── client.py                 # Command-line client.
 │   ├── parameters.py             # JobParameters text-protobuf helpers.
 │   ├── parameters_test.py        # Defaults layering and round trips.
-│   ├── proto/                    # gsplat.proto and its generated bindings.
 │   └── config/                   # Shipped JobParameters defaults.
 ├── mapping/
 │   ├── benchmark/                # Parameter sweeps and their Markdown report.
@@ -47,7 +54,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── cross_view_fusion.py  # Each depth checked and averaged against its covisible neighbours'.
 │   │   ├── cross_view_fusion_test.py # Neighbours, fusion order, and the check.
 │   │   ├── depth_maps.py         # Depth files: full model output, filtered on load into one point per map pixel.
-│   │   ├── depth_maps_test.py    # Round trips, discontinuities, filtering, masks, and pixel-centre points.
+│   │   ├── depth_maps_test.py    # Round trips, record messages, discontinuities, filtering, masks, and pixel-centre points.
 │   │   ├── generate_depth.py     # Shared depth stage, and its Triton DA3 entrypoint.
 │   │   ├── generate_depth_test.py # Grouping inputs, sampling, and observations.
 │   │   ├── point_cloud.py        # Written depths merged into gsplat's initial cloud.
@@ -88,6 +95,8 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── stitching.py          # Overlap stitching for the merge; not implemented yet.
 │   │   └── stitching_test.py     # The pass-through until stitching lands.
 │   ├── mapping_pipeline.py       # The four mapping stages end to end.
+│   ├── export_records.py         # Registered cube faces rendered again into per-face image records.
+│   ├── export_records_test.py    # Registered-only export, skipped videos, interrupted writes, and the sampling check.
 │   ├── image_selection.py        # Images training leaves out: sparse coverage, repeated views.
 │   ├── image_selection_test.py   # Coverage, redundant views, and the dataset filter.
 │   ├── onnx_session.py           # ONNX Runtime sessions on CUDA, else the CPU; ImageNet normalization.
@@ -132,7 +141,7 @@ Run tests in the CI Docker environment, not the host Python:
 ```bash
 docker run --rm -v "$PWD":/workspace -w /workspace python:3.11-slim bash -c '
     pip install -r artifacts/requirements-test.txt
-    bash gsplat_server/proto/build.sh
+    bash common/proto/build.sh
     pytest -q'
 ```
 

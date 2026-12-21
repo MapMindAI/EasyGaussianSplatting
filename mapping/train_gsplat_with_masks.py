@@ -456,7 +456,7 @@ from mapping.backend.regularization import (  # noqa: E402
 from mapping.backend.pruning import (  # noqa: E402
     attach_pruning, load_training_mask, pruning_steps, validate_pruning,
 )
-from gsplat_server.proto import gsplat_pb2  # noqa: E402
+from common.proto import gsplat_pb2  # noqa: E402
 from mapping.backend.world_frame import (  # noqa: E402
     capture_scene_transform,
     depth_supervision_in_normalized_frame,

@@ -1,4 +1,4 @@
-"""Puts the repository root on sys.path so `gsplat_server` and `mapping` import."""
+"""Puts the repository root on sys.path so `common`, `gsplat_server`, and `mapping` import."""
 
 import sys
 from pathlib import Path

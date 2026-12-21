@@ -5,6 +5,8 @@ import pytest
 from mapping.depth.depth_maps import (
     DepthFilter,
     DepthMap,
+    depth_map_from_message,
+    depth_message,
     depth_path,
     depth_rows,
     holds_depth,
@@ -119,3 +121,12 @@ def test_depth_rows_stay_inside_an_image_smaller_than_the_map():
     rows = depth_rows(np.ones((4, 4), dtype=np.float32), 2, 2)
 
     assert rows[:, :2].min() == 0 and rows[:, :2].max() == 1
+
+
+def test_depth_message_round_trip_at_stored_precision():
+    depth = np.array([[1.0, 2.5, 0.0], [4.0, 0.333, 7.0]], dtype=np.float32)
+    confidence = np.array([[0.0, 0.5, 1.0], [3.0, 20.0, 0.12]], dtype=np.float32)
+    restored = depth_map_from_message(depth_message(DepthMap(depth, confidence, 0.25)))
+    np.testing.assert_array_equal(restored.depth, depth.astype(np.float16).astype(np.float32))
+    np.testing.assert_allclose(restored.confidence, [[0, 0.5, 1], [3, 12.75, 0.1]], atol=1e-6)
+    assert restored.scale == 0.25

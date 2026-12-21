@@ -99,10 +99,14 @@ def build_remap(face, face_size, equirect_width, equirect_height):
     return cv2.convertMaps(map_x, map_y, cv2.CV_16SC2)
 
 
-def face_camera(camera_id, face_size):
+def face_focal_length(face_size):
     # 90-degree FOV: tan(45 deg) == 1 spans the half-width of the face in NDC.
+    return face_size / 2.0
+
+
+def face_camera(camera_id, face_size):
     camera = pycolmap.Camera.create_from_model_name(
-        camera_id, "PINHOLE", face_size / 2.0, face_size, face_size
+        camera_id, "PINHOLE", face_focal_length(face_size), face_size, face_size
     )
     # The focal length comes from the reprojection rather than a calibration,
     # so it is exact; global SfM warns and falls back to estimating focal
@@ -245,15 +249,20 @@ def iter_panorama_frames(video_path, frame_rate):
         sys.exit(f"FFmpeg failed to decode {video_path}; see its error above")
 
 
+def render_face(panorama, remap):
+    """The face `remap` samples from `panorama`, JPEG-encoded."""
+    face = cv2.remap(panorama, *remap, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
+    encoded, jpeg = cv2.imencode(".jpg", face)
+    if not encoded:
+        raise RuntimeError("Could not encode a cube face")
+    return jpeg.tobytes()
+
+
 def write_face(path, panorama, remap, segment):
     """Writes the face as a JPEG with the EXIF `segment`, then evicts it from the
     page cache: on a network mount, written pages queue faster than they flush
     and count toward the container's memory limit until they do."""
-    face = cv2.remap(panorama, *remap, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
-    encoded, jpeg = cv2.imencode(".jpg", face)
-    if not encoded:
-        raise RuntimeError(f"Could not encode {path}")
-    jpeg = jpeg.tobytes()
+    jpeg = render_face(panorama, remap)
     with open(path, "wb") as file:
         # The EXIF segment follows the start-of-image marker.
         file.write(jpeg[:2] + segment + jpeg[2:])
@@ -295,6 +304,27 @@ def expected_image_count(videos, faces):
     return panorama_count * len(faces)
 
 
+def iter_sampled_panoramas(videos, frame_rate, face_size, faces):
+    """Yields (frame index, panorama, remap by face) for every sampled panorama
+    of `videos`, so callers render the faces they need."""
+    from tqdm import tqdm
+
+    for video in videos:
+        remaps = {}
+        panoramas = tqdm(
+            iter_panorama_frames(video.path, frame_rate),
+            desc=f"Cube faces from {video.path.name}",
+            total=video.stop_frame_index - video.start_frame_index,
+            unit="panorama",
+        )
+        for local_index, panorama in enumerate(panoramas):
+            if not remaps:
+                height, width = panorama.shape[:2]
+                remaps = {face: build_remap(face, face_size, width, height) for face in faces}
+                logging.info(f"Panorama frames are {width}x{height}")
+            yield video.start_frame_index + local_index, panorama, remaps
+
+
 def build_database(video_paths, workspace_path, frame_rate, face_size, faces,
                    frame_fixes):
     """Writes `<workspace_path>/images/<face>/` and a `database.db` holding one
@@ -305,8 +335,6 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces,
     Returns without touching a complete database: later stages write their own
     output into that same file, so rebuilding it would throw their work away.
     """
-    from tqdm import tqdm
-
     video_paths = [Path(video_path) for video_path in video_paths]
     if not video_paths:
         raise ValueError("At least one panorama video is required")
@@ -361,47 +389,33 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces,
             database.write_camera(camera, use_camera_id=True)
         database.write_rig(rig, use_rig_id=True)
 
-        for video in videos:
-            remaps = {}
-            panoramas = tqdm(
-                iter_panorama_frames(video.path, frame_rate),
-                desc=f"Cube faces from {video.path.name}",
-                total=video.stop_frame_index - video.start_frame_index,
-                unit="panorama",
-            )
-            for local_index, panorama in enumerate(panoramas):
-                frame_index = video.start_frame_index + local_index
-                if not remaps:
-                    height, width = panorama.shape[:2]
-                    remaps = {
-                        face: build_remap(face, face_size, width, height) for face in faces
-                    }
-                    logging.info(f"Panorama frames are {width}x{height}")
-
-                frame = pycolmap.Frame()
-                frame.frame_id = frame_index + 1
-                frame.rig_id = rig.rig_id
-                # The previous frame's faces encoded while FFmpeg decoded this one.
-                for write in writes:
-                    write.result()
-                segment = exif_segment(frame_fixes.get(frame_index))
-                writes = [
-                    pool.submit(
-                        write_face, images_dir / image_name(face, frame_index),
-                        panorama, remaps[face], segment,
-                    )
-                    for face in faces
-                ]
-                for face in faces:
-                    image_id += 1
-                    image = pycolmap.Image(
-                        name=image_name(face, frame_index),
-                        camera_id=cameras[face].camera_id,
-                        image_id=image_id,
-                    )
-                    database.write_image(image, use_image_id=True)
-                    frame.add_data_id(image.data_id)
-                database.write_frame(frame, use_frame_id=True)
+        for frame_index, panorama, remaps in iter_sampled_panoramas(
+            videos, frame_rate, face_size, faces
+        ):
+            frame = pycolmap.Frame()
+            frame.frame_id = frame_index + 1
+            frame.rig_id = rig.rig_id
+            # The previous frame's faces encoded while FFmpeg decoded this one.
+            for write in writes:
+                write.result()
+            segment = exif_segment(frame_fixes.get(frame_index))
+            writes = [
+                pool.submit(
+                    write_face, images_dir / image_name(face, frame_index),
+                    panorama, remaps[face], segment,
+                )
+                for face in faces
+            ]
+            for face in faces:
+                image_id += 1
+                image = pycolmap.Image(
+                    name=image_name(face, frame_index),
+                    camera_id=cameras[face].camera_id,
+                    image_id=image_id,
+                )
+                database.write_image(image, use_image_id=True)
+                frame.add_data_id(image.data_id)
+            database.write_frame(frame, use_frame_id=True)
         for write in writes:
             write.result()
 

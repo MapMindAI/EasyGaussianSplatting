@@ -20,7 +20,7 @@ import grpc
 from gsplat_server.parameters import (
     masking_enabled, parameters_from_dict, parameters_to_dict, parameters_to_text,
 )
-from gsplat_server.proto import gsplat_pb2, gsplat_pb2_grpc
+from common.proto import gsplat_pb2, gsplat_pb2_grpc
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TRAIN_ENTRYPOINT = REPO_ROOT / "mapping" / "train_gsplat_with_masks.py"

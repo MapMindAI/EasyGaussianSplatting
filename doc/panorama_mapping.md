@@ -140,6 +140,18 @@ defaults list 1084: 524 up faces by coverage and no other face, and 97 hovering
 frames' worth of every face. The trainer drops the listed images from both
 splits when the file is present; delete it to train on every image.
 
+## Exporting image records
+
+`python3 -m mapping.export_records --workspace_path <workspace> --face-size N`
+renders the cube faces again from the videos and writes the images `sparse/0/`
+registered into `<workspace>/records/images/<face>.{data,index}`
+(`common/record/recorder.py`), each a `record.Image` with its JPEG, its focal
+length in pixels, and its GPS fix when the video has one. The rig poses hold at
+any face size, since every size shares the panorama's centre and 90-degree
+field of view. Pass the `--frame-rate` mapping used: the export exits when the
+database's image count shows another sampling, which would pair names with the
+wrong panoramas.
+
 ## Georeferencing with the capture's GPS
 
 The database stage reads each video's DJI SRT beside it (same basename) or,

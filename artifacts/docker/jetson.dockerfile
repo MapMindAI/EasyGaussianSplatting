@@ -41,6 +41,7 @@ COPY --from=gsplatsrc . /opt/gsplat
 COPY --from=reposrc gsplat_server/config/gsplat_train_defaults.proto.txt scripts/gsplat_env.sh /opt/easygaussiansplatting/scripts/
 COPY --from=reposrc mapping/train_gsplat_with_masks.py /opt/easygaussiansplatting/mapping/
 COPY --from=reposrc gsplat_server /opt/easygaussiansplatting/gsplat_server
+COPY --from=reposrc common /opt/easygaussiansplatting/common
 COPY --from=colmapsrc . /tmp/colmap
 RUN mkdir -p /usr/include/opencv4 \
     && cmake -S /tmp/colmap -B /tmp/colmap/build -GNinja -DCMAKE_BUILD_TYPE=Release \
@@ -51,7 +52,7 @@ RUN mkdir -p /usr/include/opencv4 \
     && rm -rf /tmp/colmap
 COPY installers/install_gsplat_orin.sh /tmp/
 RUN bash /tmp/install_gsplat_orin.sh && rm /tmp/install_gsplat_orin.sh
-RUN bash /opt/easygaussiansplatting/gsplat_server/proto/build.sh
+RUN bash /opt/easygaussiansplatting/common/proto/build.sh
 
 WORKDIR /opt/easygaussiansplatting
 

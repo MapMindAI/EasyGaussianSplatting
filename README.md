@@ -187,7 +187,7 @@ the same locally:
 ```
 docker run --rm -v "$PWD":/workspace -w /workspace python:3.11-slim bash -c '
     pip install -r artifacts/requirements-test.txt
-    bash gsplat_server/proto/build.sh
+    bash common/proto/build.sh
     pytest'
 ```
 

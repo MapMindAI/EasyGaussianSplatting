@@ -18,6 +18,8 @@ from typing import NamedTuple
 import cv2
 import numpy as np
 
+from common.proto import record_pb2
+
 DEPTH_SUFFIX = ".npz"
 # Stored confidence resolution; anything above 255 steps (12.75) saturates.
 CONFIDENCE_STEP = 0.05
@@ -42,27 +44,50 @@ def depth_path(depth_dir, image_name):
     return depth_dir / f"{image_name}{DEPTH_SUFFIX}"
 
 
-def save_depth_map(path, depth, confidence, scale):
-    """Writes one image's `depth`, `confidence`, and `scale` through a
-    temporary file, so an interrupted run leaves no partial file."""
+def stored_precision(depth, confidence):
+    """`depth` as float16 and `confidence` as uint8 counts of CONFIDENCE_STEP."""
     depth = np.asarray(depth)
     if not (np.abs(depth) <= np.finfo(np.float16).max).all():
         raise ValueError("depth beyond float16's range of 65504")
     confidence_steps = np.clip(np.rint(np.asarray(confidence) / CONFIDENCE_STEP), 0, 255)
+    return depth.astype(np.float16), confidence_steps.astype(np.uint8)
+
+
+def save_depth_map(path, depth, confidence, scale):
+    """Writes one image's `depth`, `confidence`, and `scale` through a
+    temporary file, so an interrupted run leaves no partial file."""
+    depth, confidence = stored_precision(depth, confidence)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = path.with_name(f"{path.name}.partial")
     with open(temporary_path, "wb") as file:
-        np.savez(
-            file,
-            depth=depth.astype(np.float16),
-            confidence=confidence_steps.astype(np.uint8),
-            scale=np.float64(scale),
-        )
+        np.savez(file, depth=depth, confidence=confidence, scale=np.float64(scale))
     os.replace(temporary_path, path)
 
 
 def save_empty_depth_map(path):
     save_depth_map(path, np.zeros((0, 0)), np.zeros((0, 0)), np.nan)
+
+
+def depth_message(depth_map):
+    """A DepthMap as a record Depth message, at save_depth_map's precision."""
+    depth, confidence = stored_precision(depth_map.depth, depth_map.confidence)
+    height, width = depth.shape
+    return record_pb2.Depth(
+        width=width,
+        height=height,
+        depth=depth.astype("<f2").tobytes(),
+        confidence=confidence.tobytes(),
+        scale=depth_map.scale,
+    )
+
+
+def depth_map_from_message(message):
+    shape = (message.height, message.width)
+    return DepthMap(
+        np.frombuffer(message.depth, dtype="<f2").reshape(shape).astype(np.float32),
+        np.frombuffer(message.confidence, dtype=np.uint8).reshape(shape) * np.float32(CONFIDENCE_STEP),
+        message.scale,
+    )
 
 
 def holds_depth(path):

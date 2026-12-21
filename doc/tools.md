@@ -73,7 +73,7 @@ U²-Net when `mask_sky` is true, then trains a
 [gsplat](https://github.com/nerfstudio-project/gsplat) model from that cube-map
 reconstruction. Both flags default to false.
 Every training setting comes from the parameters file, whose
-schema is `gsplat_server/proto/gsplat.proto`. The container needs about 8 GiB of
+schema is `common/proto/gsplat.proto`. The container needs about 8 GiB of
 shared memory for gsplat's data-loader workers; below that they die mid-run with
 a bus error.
 

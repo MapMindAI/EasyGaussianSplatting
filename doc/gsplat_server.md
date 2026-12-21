@@ -15,7 +15,7 @@ perspective and fisheye cameras.
 | `serve.sh` | Container: start the service. |
 | `run_server.sh` | Host: start the service via Docker. |
 | `client.py` | Command-line gRPC client. Requires `grpcio`. |
-| `proto/build.sh` | Generates ignored Python bindings from `proto/gsplat.proto`. |
+| `common/proto/build.sh` | Generates ignored Python bindings from every `common/proto/*.proto`. |
 
 ## Prerequisites
 
@@ -57,13 +57,13 @@ Point `DOCKER_IMAGE` at the local tag to run it instead of the published one.
 the checkout before the first start:
 
 ```
-bash gsplat_server/proto/build.sh
+bash common/proto/build.sh
 ```
 
 Without `protoc` on `PATH` the script uses the one `grpcio-tools` bundles, as CI
 does; the dev image's gsplat env includes `grpcio-tools`, so it can run there.
 
-Rerun it whenever `proto/gsplat.proto` changes, on both the server host and any
+Rerun it whenever `common/proto/gsplat.proto` changes, on both the server host and any
 client machine.
 
 <details>

@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import grpc
 from gsplat_server.parameters import load_default_parameters, load_parameters
-from gsplat_server.proto import gsplat_pb2, gsplat_pb2_grpc
+from common.proto import gsplat_pb2, gsplat_pb2_grpc
 
 UPLOADED_PATHS = ("images", "sparse", "masks", "excluded_images.txt")
 CHUNK_SIZE = 1 << 20

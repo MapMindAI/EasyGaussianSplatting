@@ -146,13 +146,13 @@ the training service below takes.
 survives; `serve.sh` activates the image's conda environment and points the
 trainer at the installed gsplat.
 
-After every change to `gsplat_server/proto/gsplat.proto`, generate the ignored
+After every change to `common/proto/gsplat.proto`, generate the ignored
 Python bindings from a Windows command prompt. This uses the Docker image, so
 it needs neither WSL nor a local protobuf installation:
 
 ```
 cd /d D:\EasyGaussianSplatting
-docker run --rm -v D:\EasyGaussianSplatting:/workspace -w /workspace ghcr.io/mapmindai/gaussiansplatting:latest bash -lc "pip install --no-cache-dir grpcio-tools==1.83.1 && bash gsplat_server/proto/build.sh"
+docker run --rm -v D:\EasyGaussianSplatting:/workspace -w /workspace ghcr.io/mapmindai/gaussiansplatting:latest bash -lc "pip install --no-cache-dir grpcio-tools==1.83.1 && bash common/proto/build.sh"
 ```
 
 Start the server in the foreground:
@@ -189,7 +189,7 @@ The service can be checked inside the container:
 
 ```
 docker exec gsplat-server conda run --no-capture-output -n gsplat python3 -c \
-  "import grpc; from gsplat_server.proto import gsplat_pb2, gsplat_pb2_grpc; \
+  "import grpc; from common.proto import gsplat_pb2, gsplat_pb2_grpc; \
   print(len(gsplat_pb2_grpc.GsplatServiceStub(\
   grpc.insecure_channel('127.0.0.1:50051')).ListJobs(\
   gsplat_pb2.ListJobsRequest(), timeout=5).jobs))"

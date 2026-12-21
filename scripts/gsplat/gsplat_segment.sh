@@ -4,8 +4,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 
-if [ ! -f gsplat_server/proto/gsplat_pb2.py ]; then
-  bash gsplat_server/proto/build.sh
+if [ ! -f common/proto/gsplat_pb2.py ]; then
+  bash common/proto/build.sh
 fi
 
 python3 - "${1:?usage: $0 <workspace> <parameters.proto.txt>}" "${2:?parameters file required}" <<'PY'

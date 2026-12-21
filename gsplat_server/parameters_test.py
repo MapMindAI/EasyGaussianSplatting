@@ -12,7 +12,7 @@ from gsplat_server.parameters import (
     parameters_to_complete_text,
     parameters_to_text,
 )
-from gsplat_server.proto import gsplat_pb2
+from common.proto import gsplat_pb2
 
 
 def test_defaults_carry_the_shipped_values():
