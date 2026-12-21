@@ -99,17 +99,17 @@ def test_depth_groups_link_cameras_viewing_the_same_points_and_skip_up_and_down(
     assert ungrouped == ["back/000000.jpg"]
 
 
-def test_sequential_groups_split_each_face_evenly_and_skip_up_and_down():
+def test_sequential_groups_fill_the_last_run_with_earlier_frames_and_skip_up_and_down():
     names = [f"front/{index:06d}.jpg" for index in range(7)] + [
-        "back/000000.jpg", "up/000000.jpg", "up/000001.jpg",
-    ]
+        f"left/{index:06d}.jpg" for index in range(2)
+    ] + ["back/000000.jpg", "up/000000.jpg", "up/000001.jpg"]
 
     groups, ungrouped = sequential_groups(reversed(names), 3, 2)
 
     assert groups == [
         [f"front/{index:06d}.jpg" for index in indices]
-        for indices in ((0, 1), (2, 3), (4, 5, 6))
-    ]
+        for indices in ((0, 1, 2), (3, 4, 5), (4, 5, 6))
+    ] + [["left/000000.jpg", "left/000001.jpg"]]
     assert ungrouped == ["back/000000.jpg"]
 
 

@@ -32,7 +32,6 @@ $TRITON_URL; mapping/vggt_omega/generate_depth.py runs VGGT-Omega instead.
 """
 
 import argparse
-import math
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -163,7 +162,8 @@ def depth_groups(points, observations, group_size, minimum_group_size):
 
 
 def sequential_groups(names, group_size, minimum_group_size):
-    """As depth_groups, but even runs of consecutive frames of each face."""
+    """As depth_groups, but runs of `group_size` consecutive frames of each
+    face, the last one filled out with the frames before it."""
     frames_by_face = {}
     for name in depth_frame_names(names):
         frames_by_face.setdefault(Path(name).parts[0], []).append(name)
@@ -172,9 +172,11 @@ def sequential_groups(names, group_size, minimum_group_size):
         if len(frames) < minimum_group_size:
             ungrouped.extend(frames)
             continue
-        count = math.ceil(len(frames) / group_size)
-        bounds = [len(frames) * index // count for index in range(count + 1)]
-        groups.extend(frames[begin:end] for begin, end in zip(bounds, bounds[1:]))
+        last_start = max(0, len(frames) - group_size)
+        groups.extend(
+            frames[min(start, last_start):][:group_size]
+            for start in range(0, len(frames), group_size)
+        )
     return groups, ungrouped
 
 
