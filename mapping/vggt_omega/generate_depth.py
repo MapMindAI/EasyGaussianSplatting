@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Predict per-image depth for a COLMAP model with VGGT-Omega, run locally.
 
-The same stage as mapping/depth/generate_depth.py -- covisibility grouping,
+The same stage as mapping/depth/generate_depth.py -- grouping, here by face,
 scale fitting to COLMAP, cross-view fusion, and the depth and confidence
 output -- with the ONNX model at --model in place of the Triton DA3 one. It
 then merges every depth, filtered by --min-confidence, the depth range, and,
@@ -20,14 +20,13 @@ from mapping.depth.generate_depth import depth_filter, generate_depths, parse_de
 from mapping.depth.point_cloud import POINT_CLOUD_NAME, write_depth_point_cloud
 from mapping.vggt_omega.depth_estimator import DEFAULT_MODEL_PATH, VggtOmegaDepthEstimator
 
-GROUP_SIZE = 12
+GROUP_SIZE = 20
 # Two views already give the model a baseline to triangulate.
 MINIMUM_GROUP_SIZE = 2
 # Group consecutive frames of each face instead of covisible ones.
-SEQUENTIAL_GROUPS = False
-# The one session runs one group at a time, so a second thread only reads and
-# filters while the first infers; more would queue on it.
-NUM_THREADS = 2
+SEQUENTIAL_GROUPS = True
+# The one session runs one group at a time; more threads would queue on it.
+NUM_THREADS = 1
 
 
 def main():
