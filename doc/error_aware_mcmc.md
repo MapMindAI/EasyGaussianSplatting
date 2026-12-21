@@ -16,7 +16,9 @@ at the prior. Downscaling 1920 px images to 768 px also removed the fine
 detail the scores were meant to find. Training renders give about 200 full
 views per refinement interval.
 
-The observation-scale term (V3) is on hold until V2 helps.
+V2 removed those limits but did not help either (see [Results](#results)):
+the scores stay near the prior, so the draw barely differs from MCMC's. The
+detail term and the observation-scale term (V3) were not benchmarked.
 
 ## Settings
 
@@ -146,9 +148,8 @@ Three per-Gaussian sums stay resident through refinement: 270 MB at 30M
 Gaussians. Each attributed step adds a three-channel forward and backward
 rasterization (the image's gsplat build compiles only 3 and 4 channels), whose
 backward allocates gradients for the projected means,
-conics, and opacities (about 1 GB at 30M, freed at once). Engineering targets:
-under 15 % training time and under 1 GB extra peak at 30M. Check both in the
-smoke run before trusting a quality result.
+conics, and opacities (about 1 GB at 30M, freed at once). At 30M this cost
+about 43 % training time and 0.7–0.8 GB extra peak memory, over the 15 % target.
 
 ## Benchmark
 
@@ -203,7 +204,30 @@ The report does not cover:
 
 ## Results
 
-V2 has no results yet.
+**V2** (RGB error from every training step, detail weight 0). Wuxi capture,
+30M Gaussians, 80,000 iterations, `E4_both_mix_0.5` against the same-seed E0,
+evaluated on the test-every-8 re-render:
+
+| Seed | Held-out (108) ΔPSNR | All (874) ΔPSNR | ΔLPIPS | Training time |
+| --- | --- | --- | --- | --- |
+| 42 | +0.030 | +0.016 | 0.000 | 2.55 h vs 1.76 h |
+| 43 | −0.006 | −0.009 | 0.000 | 2.51 h vs 1.79 h |
+
+* Negative result: a mean +0.012 dB held-out, below the 0.04 dB between the two
+  E0 seeds and with opposite signs per seed. Distance and face groups flip
+  sign between seeds too.
+* The attribution worked: 200 views per event, spread over the distance
+  groups; 99 % of Gaussians observed; 25–70 % at coverage ≥ `tau`; no
+  fallbacks.
+* The scores did not separate. The mean target score sat within 0.01–0.03 of
+  the prior, giving a lift of 1.03 for relocation and 1.01 for addition: the
+  targets' expected error was 1–3 % above that of MCMC's opacity draw.
+  Per-Gaussian error, averaged by compositing weight over many views, is too
+  uniform to steer the draw.
+* Scoring took 0.7 min in total; the 43 % overhead is the per-step attribution.
+
+The `detail` phase was not run, since the detail term only reweights the same
+per-pixel error and a 1.03 lift leaves little for it to change.
 
 **V1** (equal attribution, scores from the current views only, unseen Gaussians
 at 0). Wuxi capture, 30M Gaussians, 108 held-out views. Discussion in
