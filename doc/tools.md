@@ -213,10 +213,11 @@ and the limits of the depth term.
 place of DA3, run locally through ONNX Runtime rather than on Triton, and is
 what `run_depth` uses. The weights are not public: place the
 export at `models/vggt_omega_416.onnx` (with its `.onnx.data`), or pass
-`--model`. Groups hold up to 12 views, though the export's `.json` lists
+`--model`. Groups hold up to 20 views, though the export's `.json` lists
 10 as its maximum. Inputs are a fixed 416x416; images are resized to that,
 ignoring aspect ratio, and the maps kept at that size. Groups of two views or more
-are kept. Whenever the depths were fused, it merges every depth into
+are kept. Groups are runs of consecutive frames of each face; turning
+`SEQUENTIAL_GROUPS` off groups covisible frames instead. Whenever the depths were fused, it merges every depth into
 `<model_dir>/depth_points.ply` (`mapping/depth/point_cloud.py`): each map,
 filtered as above with the masks when `--masks` is given, lifted pixel by pixel through
 the COLMAP intrinsics and poses, coloured from the image, and averaged per voxel, with torch on the GPU when
@@ -226,9 +227,8 @@ measures it; the training scripts pass the parameters file's
 `depth_voxel_factor` and `depth_min_confidence`. The settings it was built
 with are kept in `depth_points.json`; changing any of them rebuilds the cloud.
 `--skip-point-cloud` writes the depths only. It takes the flags above except
-`--triton-url`, and defaults `--num-threads` to 2; the threads overlap image
-reading with inference, which runs one group at a time, since a 12-view group's
-attention alone needs 4.4 GB of GPU memory. The session's memory arena returns
+`--triton-url`, and defaults `--num-threads` to 1: inference runs one group
+at a time, since a 12-view group's attention alone needs 4.4 GB of GPU memory. The session's memory arena returns
 its unused regions after each group: group sizes vary, and it would otherwise
 keep growing until the GPU runs out. Its confidence is VGGT's
 divided by 5, so it starts at 0.2 and the default `--min-confidence` of 0.5 drops

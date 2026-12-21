@@ -5,7 +5,7 @@ With `run_depth` set, depth goes from the images to the loss in six steps.
 
 ```mermaid
 flowchart LR
-    GROUP["1. Covisibility groups"] --> PREDICT["2. VGGT-Omega"]
+    GROUP["1. Groups"] --> PREDICT["2. VGGT-Omega"]
     PREDICT --> SCALE["3. Group scale to COLMAP"]
     SCALE --> FUSE["4. Cross-view fusion"]
     FUSE --> CLOUD["5. depth_points.ply"]
@@ -18,13 +18,18 @@ with the first parameters file's `depth_voxel_factor` and
 `depth_min_confidence`; further arguments go to the script, such as
 `--skip-point-cloud` for the depths alone. Step 6 runs in `mapping/train_gsplat_with_masks.py`.
 
-## 1. Covisibility groups
+## 1. Groups
 
-`mapping/depth/covisibility_groups.py` groups 2 to 12 frames that view the
-same scene. Two frames link when they share at least 20 sparse points and 20%
+`mapping/vggt_omega/generate_depth.py` splits each face's frames, in order,
+into runs of 20; a shorter last run takes the frames before it, and a frame in
+two runs keeps the better-fitting depth. The `up` and `down` faces are not
+grouped.
+
+With `SEQUENTIAL_GROUPS` off, `mapping/depth/covisibility_groups.py` instead
+groups 2 to 20 frames that view the same scene. Two frames link when they share at least 20 sparse points and 20%
 overlap, with a baseline of at least 0.05 map units, a rotation within 45° and
 parallax between 0.5° and 25°. Anchors are taken greedily by how many
-uncovered frames they reach. The `up` and `down` faces are not grouped.
+uncovered frames they reach.
 
 ## 2. Prediction
 
