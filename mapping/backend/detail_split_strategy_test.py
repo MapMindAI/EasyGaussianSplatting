@@ -1,18 +1,22 @@
 import math
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
 strategy_module = pytest.importorskip("gsplat.strategy")
 
-from mapping.backend.detail_split import (  # noqa: E402
+from mapping.backend.detail_split_strategy import (  # noqa: E402
     CHILD_OPACITY,
+    DetailSplitMCMCStrategy,
     SignalSums,
+    close_scores,
     long_axis_children,
     long_axis_split,
+    observed_signals,
+    split_scores,
 )
-from mapping.backend.detail_split_strategy import DetailSplitMCMCStrategy  # noqa: E402
 
 PARAMETERS = SimpleNamespace(mcmc_detail_split_fraction=1, mcmc_detail_split_min_radius=4,
                              mcmc_detail_split_max_radius=0,
@@ -86,3 +90,59 @@ def test_refinement_splits_the_top_score_into_a_dead_row_and_restarts_the_sums()
     assert strategy._add_new_gs(params, optimizers, binoms=None) == 0
     assert strategy.sums is None
     assert set(strategy.__getstate__()) >= {"cap_max", "detail_split_fraction", "detail_split_offset"}
+
+
+def test_close_scores_map_log_scale_percentiles_onto_the_unit_range():
+    closest = torch.tensor([0.0, *np.geomspace(1, 1000, 11)], dtype=torch.float32)
+    scores = close_scores(closest)
+    assert scores[0] == 0
+    assert scores[1] == 0 and scores[-1] == 1
+    assert scores[6].item() == pytest.approx(0.5, abs=1e-5)
+    assert not close_scores(torch.tensor([0.0, 5, 5, 5])).any()
+
+
+def info_with(gradient, radii, depths, focal=100.0, **packed):
+    means2d = torch.zeros(*gradient.shape)
+    means2d.absgrad = gradient
+    return {"means2d": means2d, "radii": radii, "depths": depths, "width": 2, "height": 2, "n_cameras": 1,
+            "gaussian_ids": None, "Ks": torch.diag(torch.tensor([focal, focal, 1.0]))[None], **packed}
+
+
+GRADIENT = torch.tensor([[[0.3, 0.4], [0.0, 0.0], [0.6, 0.8]]])
+RADII = torch.tensor([[[5, 3], [9, 9], [2, 7]]])
+DEPTHS = torch.tensor([[2.0, 1.0, 4.0]])
+
+
+def test_unpacked_signals_are_dense_and_zero_without_a_gradient():
+    sums = SignalSums(3, "cpu")
+    sums.add(*observed_signals(info_with(GRADIENT, RADII, DEPTHS)))
+    assert sums.observations.tolist() == [1, 0, 1]
+    assert sums.gradient.tolist() == pytest.approx([0.5, 0, 1.0])
+    assert sums.radius.tolist() == [5, 0, 7]
+    assert sums.closest.tolist() == pytest.approx([50, 0, 25])
+
+
+def test_packed_signals_add_by_gaussian_id():
+    info = info_with(GRADIENT[0], RADII[0], DEPTHS[0], gaussian_ids=torch.tensor([2, 0, 2]),
+                     camera_ids=torch.zeros(3, dtype=torch.long))
+    sums = SignalSums(3, "cpu")
+    sums.add(*observed_signals(info))
+    assert sums.observations.tolist() == [0, 0, 2]
+    assert sums.gradient.tolist() == pytest.approx([0, 0, 1.5])
+    assert sums.closest.tolist() == pytest.approx([0, 0, 50])
+
+
+def test_scores_need_a_footprint_above_the_minimum_and_favour_close_views():
+    sums = SignalSums(4, "cpu")
+    sums.add(torch.tensor([0, 1, 2, 2]), torch.ones(4), torch.tensor([1.0, 1, 1, 3]),
+             torch.tensor([3.0, 10, 10, 10]), torch.tensor([10.0, 10, 1000, 10]))
+    assert sums.closest.tolist() == [10, 10, 1000, 0]
+    gradient, radius = sums.means()
+    assert gradient[2] == 2 and radius[2] == 10
+    score = split_scores(sums, min_radius=4, max_radius=0, close_weight=0)
+    assert score.tolist() == [0, 6, 12, 0]
+    capped = split_scores(sums, min_radius=4, max_radius=6, close_weight=0)
+    assert capped.tolist() == [0, 2, 4, 0]
+    weighted = split_scores(sums, min_radius=4, max_radius=0, close_weight=1)
+    assert close_scores(sums.closest)[2] == 1
+    assert weighted[2] == pytest.approx(24)
