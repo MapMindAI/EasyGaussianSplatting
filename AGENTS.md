@@ -94,6 +94,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── merge_test.py         # Ownership, frames, and checkpoints.
 │   │   ├── stitching.py          # Overlap stitching for the merge; not implemented yet.
 │   │   └── stitching_test.py     # The pass-through until stitching lands.
+│   ├── conftest.py               # Stub for triton.clients, whose submodule CI lacks.
 │   ├── mapping_pipeline.py       # The four mapping stages end to end.
 │   ├── export_records.py         # Registered cube faces rendered again into per-face image records.
 │   ├── export_records_test.py    # The sampling check.

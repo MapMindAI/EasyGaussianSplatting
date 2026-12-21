@@ -1,29 +1,18 @@
 """Tests for the mapping pipeline's gravity levelling."""
 
-import sys
-import types
-
 import numpy as np
 import pycolmap
 import pytest
 
-# triton.clients refuses to import without the EasyTensorRT submodule,
-# and reaching it needs a Triton endpoint. The levelling touches neither.
-_clients = types.ModuleType("mapping.triton.clients")
-for _name in ("FeatureMatcher", "GlobalFeatureExtractor", "LocalFeatureExtractor",
-              "LocalFeatures"):
-    setattr(_clients, _name, type(_name, (), {}))
-sys.modules.setdefault("mapping.triton.clients", _clients)
-
-from mapping.mapping_pipeline import (  # noqa: E402
+from mapping.mapping_pipeline import (
     _rotation_to_world_down,
     align_up_axis,
     discover_videos,
     find_lrv,
     read_capture_tracks,
 )
-from mapping import gps  # noqa: E402
-from mapping.panorama_database import RIG_DOWN, SampledVideo  # noqa: E402
+from mapping import gps
+from mapping.panorama_database import RIG_DOWN, SampledVideo
 
 WORLD_DOWN = np.array([0.0, 0.0, -1.0])
 
