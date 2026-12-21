@@ -82,6 +82,11 @@ def test_view_depths_come_from_a_detail_split_sweep_beside_the_sweep(tmp_path):
 
 def test_config_drops_fields_this_checkout_does_not_know(tmp_path):
     source, destination = tmp_path / "source.proto.txt", tmp_path / "destination.proto.txt"
-    source.write_text("cap_max: 123\nmcmc_error_enabled: true\nmcmc_error_mix: 0.5\n")
+    source.write_text("cap_max: 123\nmcmc_error_enabled: true\nsh_degree: 0\n"
+                      "unknown_message {\n  red: 1\n}\nbackground_color {\n  red: 0.5\n}\n")
     main(["config", str(source), str(destination)])
-    assert load_parameters(destination).cap_max == 123
+    parameters = load_parameters(destination)
+    assert parameters.cap_max == 123
+    # A zero overrides the default rather than falling back to it.
+    assert parameters.sh_degree == 0
+    assert parameters.background_color.red == 0.5

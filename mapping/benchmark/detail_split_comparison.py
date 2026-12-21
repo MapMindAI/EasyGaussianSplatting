@@ -14,13 +14,13 @@ training settings, so any sweep's checkpoints can be rendered.
 
 import argparse
 import csv
+import re
 from pathlib import Path
 
 import numpy as np
-from google.protobuf import text_format
 from PIL import Image, ImageDraw, ImageFont
 
-from gsplat_server.parameters import load_default_parameters, parameters_to_text
+from gsplat_server.proto import gsplat_pb2
 from mapping.backend.detail_split import VIEW_DEPTHS_NAME
 from mapping.benchmark.summarize_detail_split_mcmc import read_view_depths, view_groups
 from mapping.benchmark.summarize_gsplat_sweep import latest_step_file
@@ -185,10 +185,25 @@ def compose(arguments):
     print(f"Comparisons written to {output_dir}")
 
 
+def known_fields(text):
+    """`text` without its top-level fields JobParameters lacks. Fields are kept as
+    written: a reprinted message would drop the zeros, such as sh_degree 0, and
+    the trainer would read the shipped defaults in their place."""
+    names = gsplat_pb2.JobParameters.DESCRIPTOR.fields_by_name
+    kept, depth, skipping = [], 0, False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if depth == 0:
+            name = re.match(r"[A-Za-z_]\w*", stripped)
+            skipping = name is not None and name.group(0) not in names
+        if not skipping:
+            kept.append(line)
+        depth += stripped.count("{") - stripped.count("}")
+    return "\n".join(kept) + "\n"
+
+
 def config(arguments):
-    parameters = load_default_parameters()
-    text_format.Merge(arguments.source.read_text(), parameters, allow_unknown_field=True)
-    arguments.destination.write_text(parameters_to_text(parameters))
+    arguments.destination.write_text(known_fields(arguments.source.read_text()))
 
 
 def main(arguments=None):
