@@ -140,11 +140,14 @@ def observed_depths(reconstruction):
     return points, observations
 
 
+def depth_frame_names(names):
+    """`names` sorted, without up/down faces."""
+    return sorted(name for name in names if Path(name).parts[0] not in SKIPPED_DEPTH_FACES)
+
+
 def depth_groups(points, observations, group_size, minimum_group_size):
     """(groups of image names, names no group could hold), skipping up/down faces."""
-    names = sorted(
-        name for name in observations if Path(name).parts[0] not in SKIPPED_DEPTH_FACES
-    )
+    names = depth_frame_names(observations)
     frames = []
     for name in names:
         observation = observations[name]
@@ -156,6 +159,25 @@ def depth_groups(points, observations, group_size, minimum_group_size):
         [[names[index] for index in group] for group in groups],
         [names[index] for index in rejected],
     )
+
+
+def sequential_groups(names, group_size, minimum_group_size):
+    """As depth_groups, but runs of `group_size` consecutive frames of each
+    face, the last one filled out with the frames before it."""
+    frames_by_face = {}
+    for name in depth_frame_names(names):
+        frames_by_face.setdefault(Path(name).parts[0], []).append(name)
+    groups, ungrouped = [], []
+    for frames in frames_by_face.values():
+        if len(frames) < minimum_group_size:
+            ungrouped.extend(frames)
+            continue
+        last_start = max(0, len(frames) - group_size)
+        groups.extend(
+            frames[min(start, last_start):][:group_size]
+            for start in range(0, len(frames), group_size)
+        )
+    return groups, ungrouped
 
 
 def pending_groups(groups, done):
@@ -204,10 +226,11 @@ def depth_filter(args):
     return DepthFilter(args.min_confidence, args.min_depth, args.max_depth)
 
 
-def generate_depths(args, make_estimator, group_size, minimum_group_size):
+def generate_depths(args, make_estimator, group_size, minimum_group_size, sequential=False):
     """Write depth maps for `args.model_dir` with `make_estimator()`'s model,
     over groups of `minimum_group_size` to `group_size` images, then fuse them
     with their neighbours'. Returns whether they were fused this run.
+    `sequential` groups consecutive frames of each face instead of covisible ones.
 
     The estimator's run(images_bgr) returns per-image `depth_list` and
     `depth_conf_list` maps and its predicted `camera_from_world_list`.
@@ -236,7 +259,10 @@ def generate_depths(args, make_estimator, group_size, minimum_group_size):
     )
 
     stage_started = time.monotonic()
-    groups, ungrouped = depth_groups(points, observations, group_size, minimum_group_size)
+    if sequential:
+        groups, ungrouped = sequential_groups(observations, group_size, minimum_group_size)
+    else:
+        groups, ungrouped = depth_groups(points, observations, group_size, minimum_group_size)
     sizes = [len(group) for group in groups] or [0]
     print(
         f"Grouped {len({name for group in groups for name in group})} images "
