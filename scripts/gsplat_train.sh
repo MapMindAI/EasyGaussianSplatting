@@ -3,7 +3,7 @@
 #
 # Usage: scripts/gsplat_train.sh <workspace> [parameters.proto.txt] [result_dir] [field=value...] [trainer flags...]
 #
-# The workspace holds images/ and sparse/0/. The parameters file is layered over
+# The workspace holds sparse/0/ and records/ or images/. The parameters file is layered over
 # config/gsplat_train_defaults.proto.txt, and each field=value
 # argument (text-format value, e.g. iterations=7000 or strategy=STRATEGY_DEFAULT)
 # replaces that field, wherever it appears in the arguments; mask_people and mask_sky
@@ -70,7 +70,7 @@ if [[ -n "${GSPLAT_LOCAL_DIR:-}" ]]; then
   DATA_PATH="${GSPLAT_LOCAL_DIR}/$(basename "$(realpath "${WORKSPACE_PATH}")")"
   INPUTS=()
   shopt -s nullglob
-  for input in "${WORKSPACE_PATH}"/{images,masks,depths,sparse,depth_points.ply,excluded_images.txt} \
+  for input in "${WORKSPACE_PATH}"/{images,records,sparse,depth_points.ply,excluded_images.txt} \
       "${WORKSPACE_PATH}"/images_[0-9]*; do
     if [[ -e "${input}" ]]; then INPUTS+=("${input}"); fi
   done

@@ -3,9 +3,9 @@
 Adapts HY-World 2.0's World Composition (see doc/cross_view_fusion.md). Once
 every depth is written, each pixel is checked against the depths of the frames
 sharing the most sparse points with it: zeroed where it lies in space they saw
-through, averaged with them where they agree. The fused depths replace the
-written ones, with a per-frame summary, SUMMARY_NAME, beside them marking them
-fused.
+through, averaged with them where they agree. The fused depth records replace
+the written ones, with a per-frame summary, SUMMARY_NAME, beside them marking
+them fused.
 """
 
 import json
@@ -16,7 +16,8 @@ from typing import NamedTuple
 import numpy as np
 
 SUMMARY_NAME = "fusion.json"
-FUSING_DIR_NAME = ".fusing"
+FUSING_DIR_NAME = ".depths_fusing"
+UNFUSED_DIR_NAME = ".depths_unfused"
 # Views held while fusing, about 1.5 MB each at 416 x 416 with their confidence.
 VIEW_CACHE_SIZE = 128
 # Each check holds a few float64 copies of its pixels, so the pool is capped
@@ -116,31 +117,33 @@ def fusion_order(names):
     return sorted(names, key=lambda name: (PurePosixPath(name).stem, name))
 
 
-def fuse_depths(model_dir, depth_dir, depth_filter, mask_dir=None):
-    """Replaces each depth under `depth_dir` with it fused with its
-    neighbours', and writes SUMMARY_NAME; returns whether it fused, which it
-    skips when SUMMARY_NAME already exists. Pixels below the confidence floor
-    or outside the masks in `mask_dir` (which may be None) are kept but neither
-    checked nor used as evidence. The fused maps go to FUSING_DIR_NAME until
-    all are written, so every neighbour is read unfused."""
+def fuse_depths(model_dir, depth_filter, masks=False):
+    """Replaces each depth in `model_dir`'s depth records with it fused with
+    its neighbours', and writes SUMMARY_NAME beside them; returns whether it
+    fused, which it skips when SUMMARY_NAME already exists. Pixels below the
+    confidence floor or, with `masks`, outside the segmentation records' masks
+    are kept but neither checked nor used as evidence. The fused records go to
+    FUSING_DIR_NAME until all are written, so every neighbour is read unfused."""
     import shutil
     from functools import lru_cache
 
     import pycolmap
     from tqdm import tqdm
 
+    from common.record.face_records import FaceRecordWriter
     from mapping.depth.depth_maps import (
-        depth_path,
-        holds_depth,
-        load_depth_map,
+        DepthMap,
+        depth_map_from_message,
+        depth_message,
         mask_at,
-        save_depth_map,
         training_masks,
     )
     from mapping.depth.generate_depth import observed_depths
     from mapping.depth.point_cloud import prefetched
-    from common.file_listing import files_under
+    from mapping.image_records import DEPTHS, RECORDS_DIRECTORY, depth_records, segmentation_records
 
+    records_dir = model_dir / RECORDS_DIRECTORY
+    depth_dir = records_dir / DEPTHS
     summary_path = depth_dir / SUMMARY_NAME
     if summary_path.exists():
         print(f"{depth_dir} is already fused; keeping it")
@@ -149,12 +152,10 @@ def fuse_depths(model_dir, depth_dir, depth_filter, mask_dir=None):
     reconstruction = pycolmap.Reconstruction(model_dir / "sparse" / "0")
     points, observations = observed_depths(reconstruction)
     images = {image.name: image for image in reconstruction.images.values()}
-    written = set(files_under(depth_dir))
-    training_mask = training_masks(mask_dir)
-    names = fusion_order(
-        name for name in images
-        if (path := depth_path(depth_dir, name)) in written and holds_depth(path)
-    )
+    depths = depth_records(records_dir)
+    training_mask = training_masks(segmentation_records(records_dir) if masks else None)
+    # An image without depth has an empty message, which serializes to nothing.
+    names = fusion_order(name for name in images if name in depths and depths.size(name) > 0)
     neighbours = covisible_neighbours(
         [np.unique(observations[name].point_indices) for name in names], len(points)
     )
@@ -163,7 +164,7 @@ def fuse_depths(model_dir, depth_dir, depth_filter, mask_dir=None):
     def frame(index):
         """(View, confidence, scale) of frame `index`, loaded on the calling thread only."""
         name = names[index]
-        depth_map = load_depth_map(depth_path(depth_dir, name))
+        depth_map = depth_map_from_message(depths.read(name))
         mask = training_mask(name)
         camera = reconstruction.cameras[images[name].camera_id]
         usable = (depth_map.depth > 0) & (depth_map.confidence >= depth_filter.min_confidence)
@@ -176,15 +177,15 @@ def fuse_depths(model_dir, depth_dir, depth_filter, mask_dir=None):
             observations[name].camera_from_world,
         ), depth_map.confidence, depth_map.scale
 
-    fusing_dir = depth_dir / FUSING_DIR_NAME
-    shutil.rmtree(fusing_dir, ignore_errors=True)  # Left by an interrupted run.
+    fusing_dir, unfused_dir = records_dir / FUSING_DIR_NAME, records_dir / UNFUSED_DIR_NAME
+    for directory in (fusing_dir, unfused_dir):
+        shutil.rmtree(directory, ignore_errors=True)  # Left by an interrupted run.
 
     def check(item):
         name, (view, confidence, scale), neighbour_views = item
         depth = fused_depth(view, neighbour_views)
-        save_depth_map(depth_path(fusing_dir, name), depth, confidence, scale)
         checked = int(view.usable.sum())
-        return name, {
+        return name, depth_message(DepthMap(depth, confidence, scale)), {
             "neighbours": len(neighbour_views),
             "kept_fraction": float((view.usable & (depth > 0)).sum() / checked) if checked else None,
         }
@@ -194,13 +195,23 @@ def fuse_depths(model_dir, depth_dir, depth_filter, mask_dir=None):
         (name, frame(index), [frame(neighbour)[0] for neighbour in neighbours[index]])
         for index, name in enumerate(names)
     )
-    summary = dict(tqdm(
-        prefetched(check, items, FUSION_THREADS), total=len(names), desc="Cross-view check",
-        unit="image", dynamic_ncols=True,
-    ))
-    for name in names:
-        os.replace(depth_path(fusing_dir, name), depth_path(depth_dir, name))
-    shutil.rmtree(fusing_dir)
+    summary = {}
+    # Each face's record takes one writer, so the writes stay on this thread.
+    with FaceRecordWriter(fusing_dir) as writer:
+        for name, message, entry in tqdm(
+            prefetched(check, items, FUSION_THREADS), total=len(names), desc="Cross-view check",
+            unit="image", dynamic_ncols=True,
+        ):
+            writer.write(name, message)
+            summary[name] = entry
+        # Images without depth, and any the model no longer holds, carry over.
+        for name in depths.names():
+            if name not in summary:
+                writer.write(name, depths.read(name))
+    depths.close()
+    os.replace(depth_dir, unfused_dir)
+    os.replace(fusing_dir, depth_dir)
+    shutil.rmtree(unfused_dir)
     summary_path.write_text(json.dumps(summary, indent=1))
     kept = [entry["kept_fraction"] for entry in summary.values() if entry["kept_fraction"] is not None]
     print(
@@ -218,17 +229,12 @@ def main():
     from mapping.depth.depth_maps import DepthFilter
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("model_dir", type=Path, help="holds images/ and sparse/")
-    parser.add_argument("--depth-dir", type=Path, help="defaults to <model_dir>/depths")
+    parser.add_argument("model_dir", type=Path, help="holds records/ and sparse/")
     parser.add_argument("--min-confidence", type=float, default=DepthFilter().min_confidence)
-    parser.add_argument("--mask-dir", type=Path, default=None)
+    parser.add_argument("--masks", action="store_true",
+                        help="leave out pixels the segmentation records block")
     args = parser.parse_args()
-    fuse_depths(
-        args.model_dir,
-        args.depth_dir or args.model_dir / "depths",
-        DepthFilter(min_confidence=args.min_confidence),
-        args.mask_dir,
-    )
+    fuse_depths(args.model_dir, DepthFilter(min_confidence=args.min_confidence), args.masks)
 
 
 if __name__ == "__main__":

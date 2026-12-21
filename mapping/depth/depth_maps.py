@@ -1,18 +1,17 @@
-"""The per-image depth files the depth stage writes, and their filtering.
+"""The per-image depths the depth stage writes, and their filtering.
 
-Each "<image_name>.npz" holds the depth model's full output for the image at
+Each image's Depth message in the workspace's depth records
+(mapping/image_records.py) holds the depth model's full output for the image at
 its own resolution (416 x 416 for VGGT-Omega): `depth` as float16, already
 scaled into the frame of the input model, `confidence` as a uint8 count of
 CONFIDENCE_STEP, and the group's `scale` from model units to that frame. An
-image without depth gets empty maps. The only filtering on write zeroes depth
+image without depth gets an empty message. The only filtering on write zeroes depth
 discontinuities, the floaters a model predicts between a surface and what lies
 behind it. Readers choose a DepthFilter, apply it with supervised_depth, and
 take one point per kept map pixel, at its centre in the image as they load
 it, with depth_rows.
 """
 
-import os
-import zipfile
 from typing import NamedTuple
 
 import cv2
@@ -20,7 +19,6 @@ import numpy as np
 
 from common.proto import record_pb2
 
-DEPTH_SUFFIX = ".npz"
 # Stored confidence resolution; anything above 255 steps (12.75) saturates.
 CONFIDENCE_STEP = 0.05
 DEPTH_EDGE_THRESHOLD = 0.15
@@ -40,10 +38,6 @@ class DepthFilter(NamedTuple):
     max_depth: float = 5.0
 
 
-def depth_path(depth_dir, image_name):
-    return depth_dir / f"{image_name}{DEPTH_SUFFIX}"
-
-
 def stored_precision(depth, confidence):
     """`depth` as float16 and `confidence` as uint8 counts of CONFIDENCE_STEP."""
     depth = np.asarray(depth)
@@ -53,23 +47,10 @@ def stored_precision(depth, confidence):
     return depth.astype(np.float16), confidence_steps.astype(np.uint8)
 
 
-def save_depth_map(path, depth, confidence, scale):
-    """Writes one image's `depth`, `confidence`, and `scale` through a
-    temporary file, so an interrupted run leaves no partial file."""
-    depth, confidence = stored_precision(depth, confidence)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = path.with_name(f"{path.name}.partial")
-    with open(temporary_path, "wb") as file:
-        np.savez(file, depth=depth, confidence=confidence, scale=np.float64(scale))
-    os.replace(temporary_path, path)
-
-
-def save_empty_depth_map(path):
-    save_depth_map(path, np.zeros((0, 0)), np.zeros((0, 0)), np.nan)
-
-
 def depth_message(depth_map):
-    """A DepthMap as a record Depth message, at save_depth_map's precision."""
+    """A DepthMap as a record Depth message at stored_precision, or None as an empty one."""
+    if depth_map is None:
+        return record_pb2.Depth()
     depth, confidence = stored_precision(depth_map.depth, depth_map.confidence)
     height, width = depth.shape
     return record_pb2.Depth(
@@ -82,6 +63,9 @@ def depth_message(depth_map):
 
 
 def depth_map_from_message(message):
+    """A Depth message as a DepthMap, or None for an image without depth."""
+    if message.width * message.height == 0:
+        return None
     shape = (message.height, message.width)
     return DepthMap(
         np.frombuffer(message.depth, dtype="<f2").reshape(shape).astype(np.float32),
@@ -90,43 +74,16 @@ def depth_map_from_message(message):
     )
 
 
-def holds_depth(path):
-    """Whether a save_depth_map file holds a depth, read from its header alone."""
-    with zipfile.ZipFile(path) as archive, archive.open("depth.npy") as file:
-        version = np.lib.format.read_magic(file)
-        if version == (1, 0):
-            shape, _, _ = np.lib.format.read_array_header_1_0(file)
-        else:
-            shape, _, _ = np.lib.format.read_array_header_2_0(file)
-    return int(np.prod(shape)) > 0
-
-
-def load_depth_map(path):
-    """A save_depth_map file as a DepthMap, or None for an image without depth."""
-    with np.load(path) as stored:
-        if stored["depth"].size == 0:
-            return None
-        return DepthMap(
-            stored["depth"].astype(np.float32),
-            stored["confidence"] * np.float32(CONFIDENCE_STEP),
-            float(stored["scale"]),
-        )
-
-
-def training_masks(mask_dir):
-    """A function from an image name to its training mask, True where training
-    looks, or None when it has none. Lists `mask_dir` (which may be None) once."""
-    from common.file_listing import files_under
-
-    listed = set() if mask_dir is None else set(files_under(mask_dir))
+def training_masks(segmentations):
+    """A function from an image name to its training mask in the
+    `segmentations` records (which may be None), True where training looks, or
+    None when it has none."""
+    from mapping.image_records import decode_mask
 
     def mask(image_name):
-        path = None if mask_dir is None else mask_dir / f"{image_name}.png"
-        # Checked first: OpenCV warns on every missing file it is asked to read.
-        if path not in listed:
+        if segmentations is None or image_name not in segmentations:
             return None
-        image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
-        return None if image is None else image > 127
+        return decode_mask(segmentations.read(image_name))
 
     return mask
 

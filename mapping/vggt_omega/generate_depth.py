@@ -4,8 +4,8 @@
 The same stage as mapping/depth/generate_depth.py -- covisibility grouping,
 scale fitting to COLMAP, cross-view fusion, and the depth and confidence
 output -- with the ONNX model at --model in place of the Triton DA3 one. It
-then merges every depth, filtered by --min-confidence, the depth range, and the
-masks in --mask-dir, into <model_dir>/depth_points.ply, the
+then merges every depth, filtered by --min-confidence, the depth range, and,
+with --masks, the segmentation records, into <model_dir>/depth_points.ply, the
 cloud gsplat seeds its Gaussians from (see mapping/depth/point_cloud.py),
 rebuilding it whenever the depths were fused or the settings recorded beside
 it in depth_points.json changed.
@@ -23,6 +23,9 @@ from mapping.vggt_omega.depth_estimator import DEFAULT_MODEL_PATH, VggtOmegaDept
 GROUP_SIZE = 12
 # Two views already give the model a baseline to triangulate.
 MINIMUM_GROUP_SIZE = 2
+# The one session runs one group at a time, so a second thread only reads and
+# filters while the first infers; more would queue on it.
+NUM_THREADS = 2
 
 
 def main():
@@ -40,9 +43,7 @@ def main():
         "--skip-point-cloud", action="store_true",
         help="write the depths only, without merging them into the point cloud",
     )
-    # Two workers share the one session, which runs one group at a time: one
-    # infers while the other reads and filters. More would only queue on it.
-    parser.set_defaults(num_threads=2)
+    parser.set_defaults(num_threads=NUM_THREADS)
     args = parse_depth_arguments(parser)
     fused = generate_depths(
         args, lambda: VggtOmegaDepthEstimator(args.model), GROUP_SIZE, MINIMUM_GROUP_SIZE
@@ -56,7 +57,7 @@ def main():
     settings = {
         "voxel_factor": args.voxel_factor,
         "depth_filter": depth_filter(args)._asdict(),
-        "mask_dir": None if args.mask_dir is None else str(args.mask_dir),
+        "masks": args.masks,
     }
     if (
         not fused
@@ -68,8 +69,7 @@ def main():
         return
     started = time.monotonic()
     count = write_depth_point_cloud(
-        args.model_dir, args.depth_dir, cloud_path, args.voxel_factor, args.mask_dir,
-        depth_filter(args),
+        args.model_dir, cloud_path, args.voxel_factor, args.masks, depth_filter(args),
     )
     settings_path.write_text(json.dumps(settings, indent=2))
     print(

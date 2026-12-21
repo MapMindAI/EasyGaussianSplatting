@@ -83,7 +83,8 @@ with the sweep so its baseline cannot drift from what ships; `mapping/train_gspl
 ## Masks
 
 `mapping/triton/segment_people.py` writes the training masks -- white where
-gsplat should supervise, black over people and sky. Both models run locally in
+gsplat should supervise, black over people and sky -- from the workspace's
+image records into its `records/segmentations/`. Both models run locally in
 the gsplat environment: torchvision's Mask R-CNN for people and the U²-Net
 below for sky. Mount the repo at `/workspace` so `data/`, `mapping/`, and
 `models/` all come along:
@@ -94,7 +95,7 @@ WORKSPACE_PATH=data/VID_20260904_155849_009
 docker run --rm --gpus all -v $(pwd):/workspace -w /workspace \
   ghcr.io/mapmindai/gaussiansplatting:latest \
   conda run --no-capture-output -n gsplat python3 -m mapping.triton.segment_people \
-  ${WORKSPACE_PATH}/images ${WORKSPACE_PATH}/masks \
+  ${WORKSPACE_PATH}/records \
   --debug-dir ${WORKSPACE_PATH}/debug
 ```
 
@@ -105,14 +106,13 @@ parameters before partitioning.
 Direct invocation of `segment_people.py` enables both by default:
 `--no-mask-people` skips Mask R-CNN, and `--no-mask-sky` skips U²-Net.
 `--dilation` grows each person mask (1 pixel), and `--num-threads` sets how many
-images infer at once (4). Masks mirror
-any nested folders under `images/`, so each keeps the image's relative path and
-adds `.png` to its filename. Existing masks are kept unless `--overwrite` is
-given.
+images infer at once (4). Each mask is a PNG under its image's name. Images
+that already have one are skipped, an interrupted run included, unless
+`--overwrite` is given.
 
 `--debug-dir` additionally writes each image with people in red and sky in
-magenta. Adding it to an already-segmented directory re-runs the images whose
-overlay is missing, so the masks do not have to be thrown away to get the views.
+magenta, as `<image_name>.png`. Pass `--overwrite` with it for images already
+segmented.
 
 ### Sky segmentation
 
@@ -154,13 +154,14 @@ masks, or for an image without one, every pixel is eligible:
 
 ```bash
 ${DOCKER_RUN} conda run --no-capture-output -n gsplat python3 -m mapping.depth.generate_depth \
-  ${WORKSPACE_PATH} ${WORKSPACE_PATH}/depths \
-  --mask-dir ${WORKSPACE_PATH}/masks \
+  ${WORKSPACE_PATH} \
+  --masks \
   --debug-dir ${WORKSPACE_PATH}/debug \
   --triton-url ${GSPLAT_HOST}:8011
 ```
 
-It reads `images/` and `sparse/` from the model directory and groups images
+It reads the image records and `sparse/` from the model directory, and with
+`--masks` its segmentation records, and groups images
 that view the same part of the scene (`mapping/depth/covisibility_groups.py`,
 ported from ArSession): two images are linked when they share at least 20
 sparse points with 20% overlap, at least 0.05 map units of baseline, at most
@@ -179,15 +180,16 @@ Without a camera scale, a group needs 30 inlier points over two frames, or is
 skipped rather than written at a guessed scale. An image in several groups
 keeps the prediction whose scaled depth best matches its own sparse depths.
 The `up/` and `down/` cube faces are skipped: their sky and ground views do not
-need depth supervision. Every image ends up with a `.npz`: one no group
-predicted (an up/down face, an image in no group, or a skipped group) gets an
-empty one, so a skipped group is not retried. Existing files are kept, so
-rerunning an interrupted stage predicts only the groups that still have an
-image without a file; `--overwrite` regenerates them all. Once new depths are
-written, each is fused with its covisible neighbours' in place
-([cross_view_fusion.md](cross_view_fusion.md)), and `depths/fusion.json`
+need depth supervision. Every image ends up with a Depth message in the
+workspace's `records/depths/`: one no group predicted (an up/down face, an
+image in no group, or a skipped group) gets an empty one, so a skipped group
+is not retried. Existing depths are kept, and the records index every depth as
+it is written, so rerunning an interrupted stage predicts only the groups that
+still have an image without one; `--overwrite` regenerates them all. Once new
+depths are written, each is fused with its covisible neighbours'
+([cross_view_fusion.md](cross_view_fusion.md)), and `records/depths/fusion.json`
 marks them fused.
-Each `.npz` is the model's output at its own resolution
+Each depth is the model's output at its own resolution
 (`mapping/depth/depth_maps.py`): depth as float16 in the COLMAP frame,
 confidence as a uint8 in steps of 0.05, and the group's scale; about 0.5 MB
 for VGGT-Omega's 416x416. The only filtering here zeroes depth
@@ -202,7 +204,7 @@ model's units before scaling, and under the training masks. Here those flags onl
 overlays, which show the depth that remains after filtering.
 `--debug-dir <directory>` writes a colourized depth overlay over every source
 image, preserving nested image paths and adding `_depth.png` to the filename.
-[local_gsplat_training.md](local_gsplat_training.md#depth-supervision) covers the file format
+[local_gsplat_training.md](local_gsplat_training.md#depth-supervision) covers the format
 and the limits of the depth term.
 
 ### VGGT-Omega instead of DA3
@@ -214,9 +216,9 @@ export at `models/vggt_omega_416.onnx` (with its `.onnx.data`), or pass
 `--model`. Groups hold up to 12 views, though the export's `.json` lists
 10 as its maximum. Inputs are a fixed 416x416; images are resized to that,
 ignoring aspect ratio, and the maps kept at that size. Groups of two views or more
-are kept. Whenever the depths were fused, it merges every `.npz` into
+are kept. Whenever the depths were fused, it merges every depth into
 `<model_dir>/depth_points.ply` (`mapping/depth/point_cloud.py`): each map,
-filtered as above with the masks in `--mask-dir`, lifted pixel by pixel through
+filtered as above with the masks when `--masks` is given, lifted pixel by pixel through
 the COLMAP intrinsics and poses, coloured from the image, and averaged per voxel, with torch on the GPU when
 there is one. `--voxel-factor` (0.001) sets the voxel edge as a fraction of the
 scene scale, the largest camera distance from the cameras' mean, as gsplat
@@ -234,8 +236,7 @@ pixels below VGGT's 2.5: mostly sky and far background.
 
 ```bash
 ${DOCKER_RUN} python3 -m mapping.vggt_omega.generate_depth \
-  ${WORKSPACE_PATH} ${WORKSPACE_PATH}/depths \
-  --mask-dir ${WORKSPACE_PATH}/masks
+  ${WORKSPACE_PATH} --masks
 ```
 
 To try the model on a few images, `example.py` writes each one's raw depth
@@ -249,7 +250,7 @@ coloured cloud:
 python3 -m mapping.vggt_omega.example output/vggt_omega a.jpg b.jpg c.jpg
 ```
 
-Training reads `depths/` only when the parameters file sets `run_depth: true`
+Training reads the depth records only when the parameters file sets `run_depth: true`
 and a positive `depth_lambda_begin`, which weights gsplat's depth term; with
 `run_depth: true`, a `depth_points.ply` in the workspace is also added to the
 sparse SfM points that initialize the Gaussians, its points randomly thinned

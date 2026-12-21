@@ -18,12 +18,12 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── gsplat.proto          # JobParameters, the training parameters.
 │   │   └── record.proto          # Image, Depth, Segmentation, and the record index.
 │   ├── record/                   # Per-face records of image, depth, and mask protos with an index.
-│   │   ├── recorder.py           # Record writer and random-access reader.
-│   │   └── recorder_test.py      # Round trips, empty messages, and interrupted writes.
+│   │   ├── recorder.py           # Record writer, resumable, and random-access reader.
+│   │   ├── recorder_test.py      # Round trips, rewrites, interrupted and resumed writes.
+│   │   ├── face_records.py       # One record per cube face, read and written by image name.
+│   │   └── face_records_test.py  # Routing by face and a missing directory.
 │   ├── parameters.py             # JobParameters text-protobuf helpers.
 │   ├── parameters_test.py        # Defaults layering and round trips.
-│   ├── file_listing.py           # Files under a directory without a request per file.
-│   ├── file_listing_test.py      # Nested files, symlinked folders, and a missing directory.
 │   ├── onnx_session.py           # ONNX Runtime sessions on CUDA, else the CPU; ImageNet normalization.
 │   └── progress.py               # Thread pool with a progress bar.
 ├── config/                       # Shipped JobParameters defaults (*.proto.txt).
@@ -49,8 +49,8 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── covisibility_groups_test.py # Links and greedy group selection.
 │   │   ├── cross_view_fusion.py  # Each depth checked and averaged against its covisible neighbours'.
 │   │   ├── cross_view_fusion_test.py # Neighbours, fusion order, and the check.
-│   │   ├── depth_maps.py         # Depth files: full model output, filtered on load into one point per map pixel.
-│   │   ├── depth_maps_test.py    # Round trips, record messages, discontinuities, filtering, masks, and pixel-centre points.
+│   │   ├── depth_maps.py         # Depth messages: full model output, filtered on load into one point per map pixel.
+│   │   ├── depth_maps_test.py    # Older files, record messages, discontinuities, filtering, masks, and pixel-centre points.
 │   │   ├── generate_depth.py     # Shared depth stage, and its Triton DA3 entrypoint.
 │   │   ├── generate_depth_test.py # Grouping inputs, sampling, and observations.
 │   │   ├── point_cloud.py        # Written depths merged into gsplat's initial cloud.
@@ -94,10 +94,10 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── mapping_pipeline.py       # The four mapping stages end to end.
 │   ├── export_records.py         # Registered cube faces rendered again into per-face image records.
 │   ├── export_records_test.py    # The sampling check.
-│   ├── image_records.py          # A workspace's per-face image records, and point colors from them.
+│   ├── image_records.py          # A workspace's image, mask, and depth records, and point colors.
 │   ├── image_records_test.py     # Point colors averaged over observations.
-│   ├── images_to_records.py      # An older workspace's image files converted into image records.
-│   ├── images_to_records_test.py # JPEG bytes, GPS, and focal length carried over.
+│   ├── images_to_records.py      # An older workspace's image, mask, and depth files converted into records.
+│   ├── images_to_records_test.py # JPEG bytes, GPS, focal length, masks, and depths carried over.
 │   ├── image_selection.py        # Images training leaves out: sparse coverage, repeated views.
 │   ├── image_selection_test.py   # Coverage, redundant views, and the dataset filter.
 │   ├── gps.py                    # Capture GPS as face EXIF, UTM priors, and map alignment.

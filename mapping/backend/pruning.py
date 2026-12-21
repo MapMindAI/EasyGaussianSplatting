@@ -5,10 +5,11 @@ import time
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
 
 from common.parameters import masking_enabled
 from common.proto import gsplat_pb2
+from mapping.depth.depth_maps import mask_at
+from mapping.image_records import decode_mask
 
 MAXIMUM_REGION_HITS = 1_000_000
 
@@ -54,13 +55,12 @@ def validate_pruning_configuration(configuration, world_size):
         raise ValueError("significance pruning currently requires standard pinhole rasterization")
 
 
-def load_training_mask(data_directory, image_name, size):
-    try:
-        image = Image.open(Path(data_directory) / "masks" / f"{image_name}.png")
-    except FileNotFoundError:
+def load_training_mask(segmentations, image_name, size):
+    """`image_name`'s mask in the `segmentations` records at `size`, True where
+    training looks, or None."""
+    if image_name not in segmentations:
         return None
-    with image:
-        mask = np.asarray(image.resize(size, Image.Resampling.NEAREST)) > 127
+    mask = mask_at(decode_mask(segmentations.read(image_name)), size[::-1])
     # Empty per-image masks would make the training loss NaN.
     return mask if mask.any() else None
 
@@ -146,7 +146,7 @@ def score_gaussians(runner, parameters):
             view = torch.tensor(parser.camtoworlds[image_index], dtype=torch.float32, device=device)[None]
             if configuration.pose_opt:
                 view = runner.pose_adjust(view, torch.tensor([int(index)], device=device))
-            mask = load_training_mask(parser.data_dir, parser.image_names[image_index],
+            mask = load_training_mask(parser.segmentations, parser.image_names[image_index],
                                       (resized_width, resized_height)) if use_masks else None
             if mask is not None:
                 mask = torch.from_numpy(mask).to(device)

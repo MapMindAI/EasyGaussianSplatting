@@ -4,7 +4,14 @@ from PIL import ExifTags, Image
 
 from common.proto import record_pb2
 from common.record.recorder import RecordReader
-from mapping.image_records import decode, image_record_path
+from mapping.depth.depth_maps import depth_map_from_message
+from mapping.image_records import (
+    decode,
+    decode_mask,
+    depth_records,
+    image_record_path,
+    segmentation_records,
+)
 from mapping.images_to_records import convert_workspace
 
 
@@ -44,7 +51,28 @@ def test_convert_workspace_copies_jpegs_with_gps_and_focal_length(tmp_path):
         assert record.names() == ["up/000000.jpg"]
 
 
-def test_convert_workspace_refuses_a_workspace_without_faces(tmp_path):
-    (tmp_path / "images").mkdir()
+def test_convert_workspace_carries_masks_depths_and_the_fusion_summary(tmp_path):
+    (tmp_path / "masks/front").mkdir(parents=True)
+    mask = np.array([[0, 255]], dtype=np.uint8)
+    Image.fromarray(mask).save(tmp_path / "masks/front/000000.jpg.png")
+    (tmp_path / "depths/front").mkdir(parents=True)
+    np.savez(tmp_path / "depths/front/000000.jpg.npz", depth=np.full((2, 2), 3.0, np.float16),
+             confidence=np.full((2, 2), 20, np.uint8), scale=np.float64(1.5))
+    np.savez(tmp_path / "depths/front/000001.jpg.npz", depth=np.zeros((0, 0), np.float16),
+             confidence=np.zeros((0, 0), np.uint8), scale=np.float64(np.nan))
+    (tmp_path / "depths/fusion.json").write_text("{}")
+
+    convert_workspace(tmp_path)
+
+    with segmentation_records(tmp_path / "records") as masks:
+        assert decode_mask(masks.read("front/000000.jpg")).tolist() == [[False, True]]
+    with depth_records(tmp_path / "records") as depths:
+        depth = depth_map_from_message(depths.read("front/000000.jpg"))
+        assert depth.depth.tolist() == [[3.0, 3.0], [3.0, 3.0]] and depth.scale == 1.5
+        assert depth_map_from_message(depths.read("front/000001.jpg")) is None
+    assert (tmp_path / "records/depths/fusion.json").read_text() == "{}"
+
+
+def test_convert_workspace_refuses_a_workspace_without_files(tmp_path):
     with pytest.raises(SystemExit):
         convert_workspace(tmp_path)

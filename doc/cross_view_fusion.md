@@ -13,15 +13,15 @@ its own offset copy of a surface, so walls merge into thick or doubled bands.
 
 ## Stage
 
-`generate_depths` fuses once every group is written, and the fused maps
-replace the files in `depths/`. `depths/fusion.json` records each frame's
+`generate_depths` fuses once every group is written, and the fused records
+replace those in `records/depths/`. `records/depths/fusion.json` records each frame's
 neighbour count and the fraction of checked pixels kept, and marks the depths
 fused; writing any new depth deletes it, so a resumed run fuses again. Fusion
 is not repeatable: a second pass averages already-fused depths. To fuse depths
 written without it:
 
 ```bash
-python3 -m mapping.depth.cross_view_fusion <model_dir> --min-confidence 0.7 [--mask-dir <masks>]
+python3 -m mapping.depth.cross_view_fusion <model_dir> --min-confidence 0.7 [--masks]
 ```
 
 ## Check

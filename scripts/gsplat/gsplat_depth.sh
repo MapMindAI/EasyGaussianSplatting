@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Container: generate VGGT-Omega depths and their merged point cloud in the
-# active gsplat environment when the parameters set run_depth. Existing
-# depth files are kept and only missing images are predicted.
+# Container: write VGGT-Omega depths into the workspace's depth records, and
+# their merged point cloud, in the active gsplat environment when the
+# parameters set run_depth. Existing depths are kept and only missing images
+# are predicted.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -19,10 +20,10 @@ if [ -n "${DEPTH_OPTIONS}" ]; then
   read -r VOXEL_FACTOR MIN_CONFIDENCE MASKED <<< "${DEPTH_OPTIONS}"
   MASK_ARGUMENTS=()
   if [ "${MASKED}" -eq 1 ]; then
-    MASK_ARGUMENTS=(--mask-dir "${WORKSPACE_PATH}/masks")
+    MASK_ARGUMENTS=(--masks)
   fi
   python3 -m mapping.vggt_omega.generate_depth \
-    "${WORKSPACE_PATH}" "${WORKSPACE_PATH}/depths" \
+    "${WORKSPACE_PATH}" \
     "${MASK_ARGUMENTS[@]}" \
     --voxel-factor "${VOXEL_FACTOR}" \
     --min-confidence "${MIN_CONFIDENCE}" \

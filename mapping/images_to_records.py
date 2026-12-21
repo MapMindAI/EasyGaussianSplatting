@@ -1,23 +1,51 @@
 #!/usr/bin/env python3
-"""Convert an older workspace's images/<face>/*.jpg into the per-face image
-records the database stage now writes, carrying each JPEG's EXIF GPS over.
+"""Convert an older workspace's image, mask, and depth files into the per-face
+records under records/ the stages now write (mapping/image_records.py).
 
-The JPEG bytes are copied unchanged, so features and colors stay the same.
-The image files are left in place.
+images/<face>/*.jpg carry their EXIF GPS over, and masks/<image_name>.png
+their PNG, both bytes unchanged, so features, colors, and masks stay the same;
+depths/<image_name>.npz carry their depth and the fusion summary. The files
+are left in place.
 """
 
 import argparse
 import io
+import shutil
 from pathlib import Path
 
+import numpy as np
 from PIL import ExifTags, Image
 from tqdm import tqdm
 
 from common.proto import record_pb2
+from common.record.face_records import FaceRecordWriter
 from common.record.recorder import RecordWriter
 
-from .image_records import RECORDS_DIRECTORY, image_message, image_record_path
+from .depth.cross_view_fusion import SUMMARY_NAME
+from .depth.depth_maps import CONFIDENCE_STEP, DepthMap, depth_message
+from .image_records import (
+    DEPTHS,
+    RECORDS_DIRECTORY,
+    SEGMENTATIONS,
+    image_message,
+    image_record_path,
+)
 from .panorama_database import face_focal_length, image_name
+
+
+DEPTH_SUFFIX = ".npz"
+
+
+def load_depth_map(path):
+    """A depth file as a DepthMap, or None for an image without depth."""
+    with np.load(path) as stored:
+        if stored["depth"].size == 0:
+            return None
+        return DepthMap(
+            stored["depth"].astype(np.float32),
+            stored["confidence"] * np.float32(CONFIDENCE_STEP),
+            float(stored["scale"]),
+        )
 
 
 def _degrees(degrees_minutes_seconds, reference, negative_reference):
@@ -55,20 +83,44 @@ def convert_face(face_directory, record_path):
     return len(paths)
 
 
+def convert_files(directory, suffix, record_directory, message):
+    """Writes each "<image_name><suffix>" file under `directory` as
+    `message(path)` into the face records under `record_directory`; returns
+    the number written."""
+    paths = sorted(directory.glob(f"*/*{suffix}"))
+    with FaceRecordWriter(record_directory) as writer:
+        for path in tqdm(paths, desc=directory.name, unit="file"):
+            writer.write(path.relative_to(directory).as_posix().removesuffix(suffix), message(path))
+    return len(paths)
+
+
 def convert_workspace(workspace_path):
-    face_directories = sorted(path for path in (workspace_path / "images").iterdir() if path.is_dir())
-    if not face_directories:
-        raise SystemExit(f"{workspace_path / 'images'} holds no face directories")
     records_path = workspace_path / RECORDS_DIRECTORY
-    for face_directory in face_directories:
-        count = convert_face(face_directory, image_record_path(records_path, face_directory.name))
-        print(f"{face_directory.name}: {count} images")
+    image_directory, mask_directory, depth_directory = (
+        workspace_path / name for name in ("images", "masks", "depths")
+    )
+    if not any(directory.is_dir() for directory in (image_directory, mask_directory, depth_directory)):
+        raise SystemExit(f"{workspace_path} holds no images/, masks/, or depths/")
+    if image_directory.is_dir():
+        for face_directory in sorted(path for path in image_directory.iterdir() if path.is_dir()):
+            count = convert_face(face_directory, image_record_path(records_path, face_directory.name))
+            print(f"{face_directory.name}: {count} images")
+    if mask_directory.is_dir():
+        count = convert_files(mask_directory, ".png", records_path / SEGMENTATIONS,
+                              lambda path: record_pb2.Segmentation(mask_png=path.read_bytes()))
+        print(f"{count} masks")
+    if depth_directory.is_dir():
+        count = convert_files(depth_directory, DEPTH_SUFFIX, records_path / DEPTHS,
+                              lambda path: depth_message(load_depth_map(path)))
+        if (depth_directory / SUMMARY_NAME).exists():
+            shutil.copy(depth_directory / SUMMARY_NAME, records_path / DEPTHS / SUMMARY_NAME)
+        print(f"{count} depths")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace_path", required=True, type=Path,
-                        help="workspace holding images/<face>/*.jpg")
+                        help="workspace holding images/, masks/, or depths/")
     convert_workspace(parser.parse_args().workspace_path)
 
 

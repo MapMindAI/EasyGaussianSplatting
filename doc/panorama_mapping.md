@@ -122,8 +122,8 @@ scripts/run_panorama_mapping.sh data/pano_mapping 4000x2000 --frame-rate 1
 
 The workspace ends up holding `records/`, `database.db`,
 `global_features.npz`, `sparse/0/`, and `excluded_images.txt`; point colours
-come from the records. Segmentation, depth, and training still read `images/`,
-so they do not run on a records-only workspace yet.
+come from the records. Segmentation, depth, and training read them too, and
+write the masks and depths into `records/segmentations/` and `records/depths/`.
 
 ## Leaving images out of training
 
@@ -156,8 +156,10 @@ database's image count shows another sampling, which would pair names with the
 wrong panoramas.
 
 `python3 -m mapping.images_to_records --workspace_path <workspace>` converts an
-older workspace's `images/<face>/*.jpg` into `records/images/`, copying the
-JPEG bytes unchanged and each face's EXIF GPS; the image files stay in place.
+older workspace's files into records: `images/<face>/*.jpg` into
+`records/images/`, copying the JPEG bytes unchanged and each face's EXIF GPS,
+and any `masks/` and `depths/` into `records/segmentations/` and
+`records/depths/`. The files stay in place.
 
 ## Georeferencing with the capture's GPS
 

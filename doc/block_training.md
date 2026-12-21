@@ -49,9 +49,9 @@ keep every Gaussian they trained for SIS. LoD is out of scope.
 
 ```mermaid
 flowchart LR
-    WS["Workspace<br/>images, sparse/0, masks, depths"] --> PART["partition.py<br/>tree, max images per block"]
+    WS["Workspace<br/>records, sparse/0"] --> PART["partition.py<br/>tree, max images per block"]
     PART --> MANIFEST["partition/tree.json<br/>+ tree_points.npz"]
-    MANIFEST --> BWS["workspaces.py<br/>sparse/0 of its images,<br/>linked images, depths, masks"]
+    MANIFEST --> BWS["workspaces.py<br/>sparse/0 of its images,<br/>linked records"]
     WS --> BWS
     BWS --> TRAIN["gsplat_train.sh per block<br/>its own depth_points.ply"]
     TRAIN --> BLOCKS["block_NN ckpt + PLY"]
@@ -170,8 +170,8 @@ each trained with 8M Gaussians.
 
 * `sparse/0`: the poses of the block's `training_images`, each as its own
   frame, and the SfM points any of them observes, without tracks.
-* Relative links to the scene's `images/`, `depths/`, `masks/` and
-  `excluded_images.txt`.
+* Relative links to the scene's `records/` (images, masks, depths), `images/`
+  and `excluded_images.txt`.
 * The scene's held-out images, every `test_every`-th by name as gsplat splits
   them, are left out, so the merged model is evaluated on images no block
   trained on. Each block then holds out its own every `test_every`-th image.

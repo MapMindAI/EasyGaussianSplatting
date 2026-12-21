@@ -124,7 +124,7 @@ pose_opt: false
 # Learning rate for camera-pose optimization. Only read when pose_opt is set.
 pose_opt_lr: 0.00001
 # Generate masks before training when none are supplied. With both false,
-# training and the depth cloud ignore any existing masks/.
+# training and the depth cloud ignore any existing masks.
 # Mask R-CNN masks people; U²-Net (models/skyseg.onnx) masks sky.
 mask_people: false
 mask_sky: false
@@ -135,7 +135,7 @@ background_color { red: 1.0 green: 1.0 blue: 1.0 }
 
 # TODO: depth loss still need more work. depth and render performance seems could
 #       be obtain at the same time
-# Predict depth with VGGT-Omega, when the workspace holds no depths/ of its own,
+# Predict depth with VGGT-Omega for the images without one in records/depths/,
 # and start the Gaussians from the merged depth cloud. Off by default: it costs
 # another pass over the images on the GPU.
 run_depth: false

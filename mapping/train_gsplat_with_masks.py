@@ -3,14 +3,17 @@
 
 gsplat's COLMAP dataset only carries one mask per camera (the undistortion
 ROI), so per-image masks are attached here instead: its __getitem__ is wrapped
-to load "<data_dir>/masks/<image_name>.png" alongside each image. Images
-listed in "<data_dir>/excluded_images.txt" (mapping/image_selection.py) are
-left out of both splits. Takes
-simple_trainer's own arguments, plus --job_parameters, --skip_render_images, and
---cache_images_gpu.
+to load each image's mask from the segmentation records under
+"<data_dir>/records" (mapping/image_records.py), as the depths come from its
+depth records. Images listed in "<data_dir>/excluded_images.txt"
+(mapping/image_selection.py) are left out of both splits. Images come from the
+image records under --image_records (default "<data_dir>/records") when it
+holds any, else from "<data_dir>/images". Takes simple_trainer's own arguments, plus
+--job_parameters, --image_records, --skip_render_images, and --cache_images_gpu.
 """
 import concurrent.futures
 import functools
+import io
 import os
 import pathlib
 import runpy
@@ -26,19 +29,6 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 import tqdm  # noqa: E402
 from PIL import Image  # noqa: E402
-
-
-def listed_files(dataset, folder):
-    """Paths, relative to it, of the files under `folder` in the dataset's data_dir.
-
-    Listed once per dataset rather than checked per item: each check is a
-    round trip on a network mount, and training loads every item many times.
-    """
-    cache = dataset.__dict__.setdefault("_listed_files", {})
-    if folder not in cache:
-        root = pathlib.Path(dataset.parser.data_dir) / folder
-        cache[folder] = {path.relative_to(root).as_posix() for path in files_under(root)}
-    return cache[folder]
 
 
 def cache_with_images(dataset_class, attribute, load):
@@ -61,9 +51,7 @@ def attach_masks(dataset_class):
 
     def training_mask(self, item, height, width):
         image_name = self.parser.image_names[self.indices[item]]
-        if f"{image_name}.png" not in listed_files(self, "masks"):
-            return None
-        return load_training_mask(self.parser.data_dir, image_name, (width, height))
+        return load_training_mask(self.parser.segmentations, image_name, (width, height))
 
     def packed_training_mask(self, item):
         # Bit-packed: a bool per pixel would rival the image cache itself.
@@ -92,15 +80,19 @@ def attach_masks(dataset_class):
 def encoded_image(dataset, item):
     """JPEG bytes of one item's image as a CPU uint8 tensor.
 
-    An undistorted JPEG keeps its file's bytes; any other image is decoded,
+    An undistorted JPEG at full size keeps its file's or record's bytes; any other image is decoded,
     undistorted, and re-encoded.
     """
     import torchvision
 
     index = dataset.indices[item]
-    path = dataset.parser.image_paths[index]
-    distorted = len(dataset.parser.params_dict[dataset.parser.camera_ids[index]]) > 0
-    if not distorted and path.lower().endswith((".jpg", ".jpeg")):
+    parser = dataset.parser
+    path = parser.image_paths[index]
+    distorted = len(parser.params_dict[parser.camera_ids[index]]) > 0
+    if not distorted and parser.image_records is not None and parser.factor == 1:
+        jpeg = parser.image_records.read(parser.image_names[index]).jpeg
+        return torch.frombuffer(bytearray(jpeg), dtype=torch.uint8)
+    if not distorted and parser.image_records is None and path.lower().endswith((".jpg", ".jpeg")):
         return torchvision.io.read_file(path)
     image = torch.from_numpy(dataset._load_image(item))
     return torchvision.io.encode_jpeg(image.permute(2, 0, 1).contiguous(), quality=95)
@@ -175,18 +167,22 @@ def cache_encoded_images(dataset_class):
     torch.utils.data.DataLoader = DecodingLoader
 
 
-def resize_image(source_path, resized_path, factor):
-    """Write one image downscaled by `factor` as PNG, as gsplat's Parser expects.
+def downscaled(image, factor):
+    """`image` as RGB, downscaled by `factor`.
 
     `draft` lets libjpeg decode straight at 1/2, 1/4, or 1/8 scale, which is
     most of the cost of decoding full size and filtering down.
     """
+    size = (round(image.width / factor), round(image.height / factor))
+    image.draft("RGB", size)
+    image = image.convert("RGB")
+    return image if image.size == size else image.resize(size, Image.BICUBIC)
+
+
+def resize_image(source_path, resized_path, factor):
+    """Write one image downscaled by `factor` as PNG, as gsplat's Parser expects."""
     with Image.open(source_path) as image:
-        size = (round(image.width / factor), round(image.height / factor))
-        image.draft("RGB", size)
-        image = image.convert("RGB")
-        if image.size != size:
-            image = image.resize(size, Image.BICUBIC)
+        image = downscaled(image, factor)
         # Renamed into place, so an interrupted write never leaves a truncated
         # PNG that a resumed run would take as done.
         image.save(resized_path + ".partial", format="PNG", compress_level=1)
@@ -229,18 +225,56 @@ def read_images_as_rgb(colmap_module):
     with_imageio(vars(colmap_module), imread=functools.partial(colmap_module.imageio.imread, pilmode="RGB"))
 
 
-def downsample_images(parser_class):
-    """Write the images_<factor>/ folder gsplat's Parser requires but never creates.
+def read_image_records(colmap_module, data_dir, records, factor):
+    """Point gsplat's COLMAP loader at `records` in place of an image folder.
 
-    Staged under another name because the Parser takes any images_<factor>/ as
-    complete; resize_images skips files already written, so an interrupted
-    resize resumes rather than training on part of the images.
+    The Parser checks, lists, and resizes "<data_dir>/images*" folders, then
+    reads every image by its path there; each such path is answered with the
+    record of the image name it ends in, downscaled by `factor` as it is read.
+    """
+    module = vars(colmap_module)
+    names = records.names()
+    image_folder = os.path.join(data_dir, "images")
+    module["_get_rel_paths"] = lambda directory: names
+    module["_resize_image_folder"] = lambda image_dir, resized_dir, factor: resized_dir
+    module["os"] = types.SimpleNamespace(**{**vars(os), "path": types.SimpleNamespace(**{
+        **vars(os.path),
+        "exists": lambda path: path.startswith(image_folder) or os.path.exists(path),
+    })})
+
+    def imread(path, **kwargs):
+        # The path's first part under data_dir is the images* folder.
+        name = "/".join(pathlib.PurePath(os.path.relpath(path, data_dir)).parts[1:])
+        with Image.open(io.BytesIO(records.read(name).jpeg)) as image:
+            return np.array(downscaled(image, factor))
+
+    with_imageio(module, imread=imread)
+
+
+def open_records(parser_class, colmap_module, records_path):
+    """Give the Parser the segmentation and depth records under
+    "<data_dir>/records", and read the images from the records at
+    `records_path`, else "<data_dir>/records", when it holds any; otherwise
+    write the images_<factor>/ folder gsplat's Parser requires but never creates.
+
+    That folder is staged under another name because the Parser takes any
+    images_<factor>/ as complete; resize_images skips files already written,
+    so an interrupted resize resumes rather than training on part of the images.
     """
     original_init = parser_class.__init__
+    parser_class.image_records = None
 
     def __init__(self, data_dir, factor=1, **kwargs):
+        workspace_records = os.path.join(data_dir, RECORDS_DIRECTORY)
+        self.segmentations = segmentation_records(workspace_records)
+        self.depths = depth_records(workspace_records)
+        records_directory = records_path or workspace_records
         resized_dir = os.path.join(data_dir, f"images_{factor}")
-        if factor > 1 and not os.path.isdir(resized_dir):
+        if os.path.isdir(os.path.join(records_directory, IMAGES)):
+            print(f"Reading the images from {records_directory}")
+            self.image_records = image_records(records_directory)
+            read_image_records(colmap_module, data_dir, self.image_records, factor)
+        elif factor > 1 and not os.path.isdir(resized_dir):
             staging_dir = resized_dir + "_partial"
             resize_images(os.path.join(data_dir, "images"), staging_dir, factor)
             os.replace(staging_dir, resized_dir)
@@ -256,7 +290,7 @@ def attach_depths(dataset_class, depth_filter):
     parser.point_indices -- a dict with no entry at all for a cube face SfM
     barely covered. That path is switched off and answered here with what
     generate_depth.py wrote, which is denser and covers the textureless surfaces
-    SfM never triangulated. The file holds the depth model's full output at its
+    SfM never triangulated. Each depth holds the depth model's full output at its
     own resolution in the COLMAP frame (mapping/depth/depth_maps.py); it is
     filtered by `depth_filter` and the image's training mask, each
     kept map pixel placed at its centre in the image as loaded, and put into
@@ -267,14 +301,13 @@ def attach_depths(dataset_class, depth_filter):
 
     def filtered_depth(self, item, data):
         image_name = self.parser.image_names[self.indices[item]]
-        file_name = f"{image_name}{DEPTH_SUFFIX}"
-        if file_name not in listed_files(self, "depths"):
+        if image_name not in self.parser.depths:
             return None
-        depth_map = load_depth_map(pathlib.Path(self.parser.data_dir, "depths", file_name))
+        depth_map = depth_map_from_message(self.parser.depths.read(image_name))
         if depth_map is None:
             return None
         mask = data["mask"].numpy() if "mask" in data else None
-        # The files store float16, so this keeps every value exactly.
+        # The records store float16, so this keeps every value exactly.
         return supervised_depth(depth_map, mask, depth_filter).astype(np.float16)
 
     def __getitem__(self, item):
@@ -437,16 +470,21 @@ from datasets.colmap import Dataset, Parser  # noqa: E402
 from datasets.normalize import transform_points  # noqa: E402
 from common.parameters import load_parameters, masking_enabled  # noqa: E402
 from mapping.depth.depth_maps import (  # noqa: E402
-    DEPTH_SUFFIX,
     DepthFilter,
+    depth_map_from_message,
     depth_rows,
-    load_depth_map,
     supervised_depth,
 )
 from mapping.depth.point_cloud import POINT_CLOUD_NAME, read_point_cloud  # noqa: E402
 from mapping.backend.depth_loss_schedule import schedule_depth_loss  # noqa: E402
-from common.file_listing import files_under  # noqa: E402
 from common.progress import map_with_progress  # noqa: E402
+from mapping.image_records import (  # noqa: E402
+    IMAGES,
+    RECORDS_DIRECTORY,
+    depth_records,
+    image_records,
+    segmentation_records,
+)
 from mapping.image_selection import EXCLUDED_IMAGES_NAME, exclude_images  # noqa: E402
 from mapping.backend.per_image_metrics import record_per_image_metrics  # noqa: E402
 from mapping.backend.regularization import (  # noqa: E402
@@ -586,6 +624,11 @@ gsplat.distributed.cli = cli_with_configuration
 render_images_skipped = "--skip_render_images" in sys.argv
 if render_images_skipped:
     sys.argv.remove("--skip_render_images")
+image_records_path = None
+if "--image_records" in sys.argv:
+    flag_index = sys.argv.index("--image_records")
+    image_records_path = sys.argv[flag_index + 1]
+    del sys.argv[flag_index:flag_index + 2]
 if "--cache_images_gpu" in sys.argv:
     # simple_trainer preloads under --cache_images; cache_encoded_images decides what.
     sys.argv.remove("--cache_images_gpu")
@@ -602,7 +645,7 @@ if parameters is not None and parameters.anisotropy_reg_weight > 0:
 if parameters is not None and parameters.HasField("background_color"):
     composite_over_background(gsplat.rendering, parameters.background_color)
 read_images_as_rgb(datasets.colmap)
-downsample_images(Parser)
+open_records(Parser, datasets.colmap, image_records_path)
 if parameters is None or masking_enabled(parameters):
     attach_masks(Dataset)
 # A --ckpt run only evaluates: the checkpoint replaces the seed, and there is no loss.

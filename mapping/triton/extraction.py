@@ -11,7 +11,7 @@ from pycolmap import logging
 
 from common.progress import map_with_progress
 
-from ..image_records import RECORDS_DIRECTORY, ImageRecords, decode
+from ..image_records import RECORDS_DIRECTORY, decode, image_records
 
 GLOBAL_FEATURES_FILENAME = "global_features.npz"
 
@@ -53,7 +53,7 @@ def extract_features(workspace_path, local_extractor, global_extractor, num_thre
 
     logging.info(f"Opening {workspace_path / 'database.db'}")
     with (
-        ImageRecords(workspace_path / RECORDS_DIRECTORY) as records,
+        image_records(workspace_path / RECORDS_DIRECTORY) as records,
         pycolmap.Database.open(workspace_path / "database.db") as database,
     ):
         images = database.read_all_images()
