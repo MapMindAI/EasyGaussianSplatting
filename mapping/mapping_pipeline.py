@@ -122,17 +122,11 @@ def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
     sparse_dir = workspace_path / "sparse"
     sparse_dir.mkdir(parents=True, exist_ok=True)
     # The faces live in records, which point_colors reads; pycolmap requires an
-    # existing image directory, so COLMAP gets an empty one, and its per-image
-    # "Could not read image" warnings are muted.
-    log_level = pycolmap.logging.minloglevel
-    pycolmap.logging.minloglevel = pycolmap.logging.ERROR
-    try:
-        with tempfile.TemporaryDirectory() as no_images:
-            reconstructions = pycolmap.global_mapping(
-                workspace_path / "database.db", no_images, sparse_dir, build_global_mapper_options()
-            )
-    finally:
-        pycolmap.logging.minloglevel = log_level
+    # existing image directory, so COLMAP gets an empty one and warns per image.
+    with tempfile.TemporaryDirectory() as no_images:
+        reconstructions = pycolmap.global_mapping(
+            workspace_path / "database.db", no_images, sparse_dir, build_global_mapper_options()
+        )
     if not reconstructions:
         raise RuntimeError("Global mapping produced no reconstruction")
     with image_records(workspace_path / RECORDS_DIRECTORY) as records:
