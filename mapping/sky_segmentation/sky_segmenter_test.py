@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from mapping.onnx_session import IMAGENET_MEAN, IMAGENET_STD
+from common.onnx_session import IMAGENET_MEAN, IMAGENET_STD
 from mapping.sky_segmentation.sky_segmenter import model_input
 
 

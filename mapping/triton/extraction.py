@@ -9,8 +9,9 @@ import numpy as np
 import pycolmap
 from pycolmap import logging
 
+from common.progress import map_with_progress
+
 from ..image_records import RECORDS_DIRECTORY, ImageRecords, decode
-from .progress import map_with_progress
 
 GLOBAL_FEATURES_FILENAME = "global_features.npz"
 

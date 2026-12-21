@@ -18,7 +18,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from mapping.file_listing import files_under
+from common.file_listing import files_under
 
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png")
 
@@ -109,7 +109,7 @@ def main(arguments=None):
         return
 
     # Deferred so a run with nothing to do never loads either model.
-    from mapping.triton.progress import map_with_progress
+    from common.progress import map_with_progress
 
     person_segmenter = None
     if args.mask_people:

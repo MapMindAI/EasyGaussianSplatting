@@ -16,9 +16,10 @@ import numpy as np
 import pycolmap
 from pycolmap import logging
 
+from common.progress import map_with_progress
+
 from ..panorama_database import parse_image_name
 from .extraction import GLOBAL_FEATURES_FILENAME, read_global_features
-from .progress import map_with_progress
 from .clients import LocalFeatures
 
 

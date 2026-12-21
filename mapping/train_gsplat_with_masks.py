@@ -445,8 +445,8 @@ from mapping.depth.depth_maps import (  # noqa: E402
 )
 from mapping.depth.point_cloud import POINT_CLOUD_NAME, read_point_cloud  # noqa: E402
 from mapping.backend.depth_loss_schedule import schedule_depth_loss  # noqa: E402
-from mapping.file_listing import files_under  # noqa: E402
-from mapping.triton.progress import map_with_progress  # noqa: E402
+from common.file_listing import files_under  # noqa: E402
+from common.progress import map_with_progress  # noqa: E402
 from mapping.image_selection import EXCLUDED_IMAGES_NAME, exclude_images  # noqa: E402
 from mapping.backend.per_image_metrics import record_per_image_metrics  # noqa: E402
 from mapping.backend.regularization import (  # noqa: E402

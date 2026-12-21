@@ -139,7 +139,7 @@ def fuse_depths(model_dir, depth_dir, depth_filter, mask_dir=None):
     )
     from mapping.depth.generate_depth import observed_depths
     from mapping.depth.point_cloud import prefetched
-    from mapping.file_listing import files_under
+    from common.file_listing import files_under
 
     summary_path = depth_dir / SUMMARY_NAME
     if summary_path.exists():

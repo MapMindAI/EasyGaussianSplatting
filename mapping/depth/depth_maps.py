@@ -116,7 +116,7 @@ def load_depth_map(path):
 def training_masks(mask_dir):
     """A function from an image name to its training mask, True where training
     looks, or None when it has none. Lists `mask_dir` (which may be None) once."""
-    from mapping.file_listing import files_under
+    from common.file_listing import files_under
 
     listed = set() if mask_dir is None else set(files_under(mask_dir))
 
