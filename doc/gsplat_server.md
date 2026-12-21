@@ -141,7 +141,7 @@ gsplat_server/client.py --server gsplat-host:50051 --stop-all
 downloads the point cloud. While the job is queued it prints `Queued behind N
 jobs` from the server's `queue_position`, so a wait behind another run is
 visible rather than silent. The client requires Python 3 and `grpcio` and loads
-`gsplat_server/config/gsplat_train_defaults.proto.txt` for training parameters:
+`config/gsplat_train_defaults.proto.txt` for training parameters:
 ```
 gsplat_server/client.py data/pano_mapping --server gsplat-host:50051 \
   --output pano.ply
@@ -163,7 +163,7 @@ sh_degree: 0
 ```
 
 For the Wixi Chongansi drone scene, use
-`gsplat_server/config/gsplat_train_drone.proto.txt`; its
+`config/gsplat_train_drone.proto.txt`; its
 `opacity_reg_weight` and `scale_reg_weight` of 0.003 produced the best reported PSNR and SSIM in the
 [scene benchmark](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Wixi-Chongansi-Drone-Scene).
 

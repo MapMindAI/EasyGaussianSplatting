@@ -56,7 +56,7 @@ docker run -it --rm --gpus all --shm-size=8g \
     export PYTHONPATH="$PWD"
     export PYTORCH_ALLOC_CONF=expandable_segments:True
     python3 mapping/train_gsplat_with_masks.py default \
-      --job_parameters gsplat_server/config/gsplat_train_defaults.proto.txt \
+      --job_parameters config/gsplat_train_defaults.proto.txt \
       --data_dir "'"${WORKSPACE_PATH}"'" \
       --save_ply \
       --antialiased \
@@ -97,7 +97,7 @@ the image locally.
 ## Parameters
 
 `--job_parameters` takes a text-format `JobParameters` file. It is layered
-over `gsplat_server/config/gsplat_train_defaults.proto.txt`, so a custom file
+over `config/gsplat_train_defaults.proto.txt`, so a custom file
 only needs the values it changes:
 
 ```text
@@ -110,7 +110,7 @@ sh_degree: 0
 single fields of its parameters file, with values in text format:
 
 ```bash
-scripts/gsplat_train.sh <workspace> gsplat_server/config/gsplat_train_drone.proto.txt \
+scripts/gsplat_train.sh <workspace> config/gsplat_train_drone.proto.txt \
   iterations=7000 strategy=STRATEGY_DEFAULT mcmc_prune_every=0
 ```
 

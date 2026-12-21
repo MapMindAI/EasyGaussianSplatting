@@ -7,7 +7,7 @@ from google.protobuf import json_format, text_format
 from common.proto import gsplat_pb2
 
 DEFAULT_PARAMETERS_PATH = (
-    Path(__file__).resolve().parent / "config" / "gsplat_train_defaults.proto.txt"
+    Path(__file__).resolve().parents[1] / "config" / "gsplat_train_defaults.proto.txt"
 )
 
 

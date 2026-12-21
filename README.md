@@ -44,7 +44,7 @@ Reconstruction infers against a Triton server, which `TRITON_URL` locates and
 `frame_rate` defaults to 2, `output_size` to `8000x4000`, `face_size`
 (cube-face width/height in pixels) to a quarter of the video width — which
 keeps the panorama's angular resolution — and `parameters.proto.txt` to
-`gsplat_server/config/gsplat_train_defaults.proto.txt`. Pass a different
+`config/gsplat_train_defaults.proto.txt`. Pass a different
 text-format `JobParameters` file as the fifth argument to change training.
 Set `mask_people: true` to mask people with Mask R-CNN or `mask_sky: true` to
 mask sky with U²-Net (`models/skyseg.onnx`); both run locally and default to false.
@@ -148,7 +148,7 @@ gsplat_server/client.py data/pano_mapping --server gsplat-host:50051
 
 ```bash
 gsplat_server/client.py ${WORKSPACE_PATH} \
-  --parameters gsplat_server/config/gsplat_train_defaults.proto.txt \
+  --parameters config/gsplat_train_defaults.proto.txt \
   --server ${GSPLAT_HOST}:50051 --output ${WORKSPACE_PATH}/gsplat.ply
 ```
 

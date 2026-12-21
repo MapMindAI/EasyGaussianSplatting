@@ -4,7 +4,7 @@
 # Usage: scripts/gsplat_train_workspaces.sh <folder> [--parameters parameters.proto.txt] [--run-name NAME]
 #
 # A workspace is a subfolder holding sparse/0. Each trains with the parameters
-# (default gsplat_server/config/gsplat_train_atlas.proto.txt)
+# (default config/gsplat_train_atlas.proto.txt)
 # into <workspace>/<run name> (default gsplat_output). A workspace whose run
 # already has a checkpoint is skipped, so running again resumes; one that fails
 # is reported and the rest still train.
@@ -15,7 +15,7 @@ source scripts/gsplat/gsplat_runs.sh
 USAGE="usage: $0 <folder> [--parameters parameters.proto.txt] [--run-name NAME]"
 FOLDER=${1:?${USAGE}}
 shift
-PARAMETERS=gsplat_server/config/gsplat_train_atlas.proto.txt
+PARAMETERS=config/gsplat_train_atlas.proto.txt
 RUN_NAME=gsplat_output
 while [ $# -gt 0 ]; do
   case "$1" in

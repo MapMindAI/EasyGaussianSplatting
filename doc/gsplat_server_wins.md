@@ -211,7 +211,7 @@ python3 gsplat_server/client.py data/panorama \
   --output windows-panorama-test.ply
 ```
 
-`--parameters` is layered over `gsplat_server/config/gsplat_train_defaults.proto.txt`,
+`--parameters` is layered over `config/gsplat_train_defaults.proto.txt`,
 so a file only names what it changes:
 
 ```

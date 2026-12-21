@@ -210,7 +210,7 @@ python3 gsplat_server/client.py \
   --output /tmp/orin-test.ply
 ```
 
-The client loads training parameters from gsplat_server/config/gsplat_train_defaults.proto.txt by default. Pass --parameters with another text-format JobParameters file for a smoke test or custom run.
+The client loads training parameters from config/gsplat_train_defaults.proto.txt by default. Pass --parameters with another text-format JobParameters file for a smoke test or custom run.
 The server queue is in memory, while uploaded jobs, logs, and results are kept
 under the jobs directory.
 

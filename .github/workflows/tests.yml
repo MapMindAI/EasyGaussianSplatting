@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/tests.yml"
       - "common/**"
+      - "config/**"
       - "gsplat_server/**"
       - "mapping/**"
       - "conftest.py"
@@ -16,6 +17,7 @@ on:
     paths:
       - ".github/workflows/tests.yml"
       - "common/**"
+      - "config/**"
       - "gsplat_server/**"
       - "mapping/**"
       - "conftest.py"

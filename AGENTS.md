@@ -13,14 +13,19 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │       ├── dev.dockerfile        # COLMAP, Insta360 SDK, ExifTool, FFmpeg, and gsplat.
 │       ├── jetson.dockerfile     # arm64 image: JetPack 6 CUDA and gsplat.
 │       └── installers/           # Docker image installation scripts.
-├── common/                       # Shared by the server and the mapping and training code.
+├── common/                       # Shared by the server, mapping, and training: protos, records, and utilities.
 │   ├── proto/                    # Every proto, build.sh, and the generated bindings.
 │   │   ├── build.sh              # Generates the gitignored *_pb2*.py bindings.
 │   │   ├── gsplat.proto          # The gRPC service and JobParameters.
 │   │   └── record.proto          # Image, Depth, Segmentation, and the record index.
-│   └── record/                   # Per-face records of image, depth, and mask protos with an index.
-│       ├── recorder.py           # Record writer and random-access reader.
-│       └── recorder_test.py      # Round trips, empty messages, and interrupted writes.
+│   ├── record/                   # Per-face records of image, depth, and mask protos with an index.
+│   │   ├── recorder.py           # Record writer and random-access reader.
+│   │   └── recorder_test.py      # Round trips, empty messages, and interrupted writes.
+│   ├── file_listing.py           # Files under a directory without a request per file.
+│   ├── file_listing_test.py      # Nested files, symlinked folders, and a missing directory.
+│   ├── onnx_session.py           # ONNX Runtime sessions on CUDA, else the CPU; ImageNet normalization.
+│   └── progress.py               # Thread pool with a progress bar.
+├── config/                       # Shipped JobParameters defaults (*.proto.txt).
 ├── data/                         # Local datasets and captures; not repo-managed (see §5).
 ├── doc/                          # Pipeline, tooling, and server guides.
 ├── gsplat_server/                # gRPC training server (see doc/gsplat_server.md).
@@ -30,8 +35,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── run_server.sh             # Host: start the service via Docker.
 │   ├── client.py                 # Command-line client.
 │   ├── parameters.py             # JobParameters text-protobuf helpers.
-│   ├── parameters_test.py        # Defaults layering and round trips.
-│   └── config/                   # Shipped JobParameters defaults.
+│   └── parameters_test.py        # Defaults layering and round trips.
 ├── mapping/
 │   ├── benchmark/                # Parameter sweeps and their Markdown report.
 │   │   ├── evaluate_sweep.sh     # Each run's checkpoint in a sweep or workspace evaluated with another test_every.
@@ -46,8 +50,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── matching.py           # Pair selection and LightGlue matching.
 │   │   ├── matching_test.py      # Pair selection within one video.
 │   │   ├── segment_people.py     # Person and sky masks for the training images.
-│   │   ├── segment_people_test.py # Mask helpers and the sky toggle.
-│   │   └── progress.py           # Thread pool with a progress bar.
+│   │   └── segment_people_test.py # Mask helpers and the sky toggle.
 │   ├── depth/                    # Depth supervision; grouping and scale ported from ArSession.
 │   │   ├── covisibility_groups.py # Groups of frames viewing the same scene.
 │   │   ├── covisibility_groups_test.py # Links and greedy group selection.
@@ -104,9 +107,6 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── images_to_records_test.py # JPEG bytes, GPS, and focal length carried over.
 │   ├── image_selection.py        # Images training leaves out: sparse coverage, repeated views.
 │   ├── image_selection_test.py   # Coverage, redundant views, and the dataset filter.
-│   ├── onnx_session.py           # ONNX Runtime sessions on CUDA, else the CPU; ImageNet normalization.
-│   ├── file_listing.py           # Files under a directory without a request per file.
-│   ├── file_listing_test.py      # Nested files, symlinked folders, and a missing directory.
 │   ├── gps.py                    # Capture GPS as face EXIF, UTM priors, and map alignment.
 │   ├── gps_test.py               # Track parsing, the fit, and the alignment.
 │   ├── mapping_pipeline_test.py  # Gravity levelling of the solved map.

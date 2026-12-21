@@ -77,7 +77,7 @@ schema is `common/proto/gsplat.proto`. The container needs about 8 GiB of
 shared memory for gsplat's data-loader workers; below that they die mid-run with
 a bus error.
 
-The densification settings live in `gsplat_server/config/gsplat_train_defaults.proto.txt`, shared
+The densification settings live in `config/gsplat_train_defaults.proto.txt`, shared
 with the sweep so its baseline cannot drift from what ships; `mapping/train_gsplat_with_masks.py` only attaches the masks and passes every argument through to simple_trainer. The trained model lands in `data/pano_mapping/gsplat_output`.
 
 ## Masks
