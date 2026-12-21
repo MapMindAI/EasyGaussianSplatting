@@ -16,8 +16,8 @@ flowchart TD
     TRITON["Triton models"] --> FEATURES
     FEATURES --> MATCH["LightGlue matching"] --> SFM["Global SfM"] --> LEVEL["Gravity levelling"]
     TRITON --> MATCH
-    SRT["DJI SRT or Insta360 LRV GPS"] --> EXIF["Face GPS EXIF"]
-    IFACES --> EXIF --> ALIGN["Optional GPS alignment"]
+    SRT["DJI SRT or Insta360 LRV GPS"] --> RECORDGPS["Face record GPS"]
+    IFACES --> RECORDGPS --> ALIGN["Optional GPS alignment"]
     LEVEL --> ALIGN --> SPARSE["Sparse COLMAP model"]
     SPARSE --> MASKS["Person and sky masks"]
     SPARSE --> DEPTH["VGGT-Omega or DA3 depth (optional)"]
@@ -29,7 +29,7 @@ flowchart TD
     PLY --> VIEWER["Viewer"]
 ```
 
-Mapping aligns to the GPS in the reference-face EXIF. Faces without it are
+Mapping aligns to the GPS in the reference face's record. Faces without it are
 first tagged from a DJI SRT beside the video or the Insta360 LRV.
 
 ## Running the full pipeline in one command

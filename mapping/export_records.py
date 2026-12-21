@@ -4,32 +4,22 @@
 The faces are rendered from the panorama videos at any face size, and the
 solved rig poses in sparse/0 still hold: every face size shares the panorama's
 optical centre and 90-degree field of view. Only images the model registered
-are written, one record per face under <output>/images/<face>, each image with
-its focal length in pixels and, when its video has one, its GPS fix.
+are written, in the database stage's record layout under --output.
 """
 
 import argparse
-import contextlib
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pycolmap
 from pycolmap import logging
 
-from common.proto import record_pb2
-from common.record.recorder import RecordWriter
-
 from .mapping_pipeline import discover_required_videos, merged_frame_fixes, source_frame_fixes
 from .panorama_database import (
     default_face_size,
     expected_image_count,
-    face_focal_length,
-    image_name,
-    iter_sampled_panoramas,
-    parse_image_name,
-    render_face,
     sampled_videos,
+    write_image_records,
 )
 
 
@@ -45,55 +35,6 @@ def check_sampling(database_path, videos):
         )
 
 
-def image_message(jpeg, focal_length, fix):
-    image = record_pb2.Image(jpeg=jpeg, focal_length_pixels=focal_length)
-    if fix is not None:
-        image.gps.CopyFrom(
-            record_pb2.GpsFix(latitude=fix.latitude, longitude=fix.longitude, altitude=fix.altitude)
-        )
-    return image
-
-
-def export_images(videos, frame_rate, face_size, names, frame_fixes, output_path):
-    """Writes the images in `names` from `videos` into one record per face under
-    `output_path`/images; returns how many it wrote."""
-    parsed = [parse_image_name(name) for name in names]
-    faces = sorted({face for face, _ in parsed})
-    frame_indices = {frame_index for _, frame_index in parsed}
-    # A video none of whose panoramas registered is not decoded at all.
-    videos = [
-        video for video in videos
-        if any(video.start_frame_index <= index < video.stop_frame_index for index in frame_indices)
-    ]
-    focal_length = face_focal_length(face_size)
-    pending = []
-
-    def write_pending():
-        for face, name, render, fix in pending:
-            writers[face].write(name, image_message(render.result(), focal_length, fix))
-        pending.clear()
-
-    with contextlib.ExitStack() as stack:
-        # cv2 releases the GIL, so the faces remap and encode in parallel.
-        pool = stack.enter_context(ThreadPoolExecutor(len(faces)))
-        writers = {
-            face: stack.enter_context(RecordWriter(output_path / "images" / face))
-            for face in faces
-        }
-        for frame_index, panorama, remaps in iter_sampled_panoramas(
-            videos, frame_rate, face_size, faces
-        ):
-            # The previous panorama's faces encoded while FFmpeg decoded this one.
-            write_pending()
-            fix = frame_fixes.get(frame_index)
-            for face in faces:
-                name = image_name(face, frame_index)
-                if name in names:
-                    pending.append((face, name, pool.submit(render_face, panorama, remaps[face]), fix))
-        write_pending()
-    return len(names)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace_path", required=True, type=Path,
@@ -104,7 +45,8 @@ def main():
                         help="width/height in pixels of each cube face "
                              "(default: a quarter of the first video's width)")
     parser.add_argument("--output", type=Path, default=None,
-                        help="record directory (default: <workspace_path>/records)")
+                        help="record directory (default: <workspace_path>/records_export, "
+                             "beside the database stage's records/)")
     args = parser.parse_args()
 
     workspace_path = args.workspace_path
@@ -116,9 +58,9 @@ def main():
     frame_fixes = merged_frame_fixes(
         [source_frame_fixes(workspace_path, video) for video in videos]
     )
-    output_path = args.output or workspace_path / "records"
-    written = export_images(videos, args.frame_rate, face_size, names, frame_fixes, output_path)
-    logging.info(f"Wrote {written} {face_size}x{face_size} registered images to {output_path / 'images'}")
+    output_path = args.output or workspace_path / "records_export"
+    written = write_image_records(videos, args.frame_rate, face_size, names, frame_fixes, output_path)
+    logging.info(f"Wrote {len(written)} {face_size}x{face_size} registered images to {output_path}")
 
 
 if __name__ == "__main__":

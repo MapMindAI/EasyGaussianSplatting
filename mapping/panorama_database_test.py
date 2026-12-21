@@ -3,10 +3,14 @@ from types import SimpleNamespace
 
 import cv2
 import numpy as np
+import pycolmap
 import pytest
-from PIL import ExifTags, Image
 
+from common.proto import record_pb2
+from common.record.recorder import RecordReader, index_path
 from mapping import panorama_database
+from mapping.gps import GpsFix
+from mapping.image_records import ImageRecords, decode, image_record_path
 from mapping.panorama_database import SampledVideo, expected_image_count
 
 
@@ -49,33 +53,75 @@ def test_the_cuda_probe_decodes_one_frame_on_the_gpu(monkeypatch):
     assert command[command.index("-hwaccel_output_format") + 1] == "cuda"
 
 
-def test_exif_segment_carries_the_focal_length_and_gps_fix():
-    segment = panorama_database.exif_segment(SimpleNamespace(
-        latitude=-31.578604, longitude=120.296219, altitude=-53.5,
-    ))
-    assert segment[:2] == b"\xff\xe1"
-    assert int.from_bytes(segment[2:4], "big") == len(segment) - 2
-
-    exif = Image.Exif()
-    exif.load(segment[4:])
-    focal = exif.get_ifd(ExifTags.IFD.Exif)
-    assert float(focal[ExifTags.Base.FocalLength]) == panorama_database.FOCAL_LENGTH_IN_35MM_FORMAT
-    position = exif.get_ifd(ExifTags.IFD.GPSInfo)
-    degrees, minutes, seconds = map(float, position[ExifTags.GPS.GPSLatitude])
-    assert position[ExifTags.GPS.GPSLatitudeRef] == "S"
-    assert degrees + minutes / 60 + seconds / 3600 == pytest.approx(31.578604, abs=1e-9)
-    degrees, minutes, seconds = map(float, position[ExifTags.GPS.GPSLongitude])
-    assert position[ExifTags.GPS.GPSLongitudeRef] == "E"
-    assert degrees + minutes / 60 + seconds / 3600 == pytest.approx(120.296219, abs=1e-9)
-    assert position[ExifTags.GPS.GPSAltitudeRef] == b"\x01"
-    assert float(position[ExifTags.GPS.GPSAltitude]) == pytest.approx(53.5)
+def panoramas(count):
+    generator = np.random.default_rng(0)
+    return [generator.integers(0, 256, (32, 64, 3), dtype=np.uint8) for _ in range(count)]
 
 
-def test_exif_segment_without_a_fix_has_no_gps():
-    exif = Image.Exif()
-    exif.load(panorama_database.exif_segment()[4:])
+def test_writes_only_the_named_images_with_focal_length_and_gps(tmp_path, monkeypatch):
+    frames = {"first.mp4": panoramas(2), "second.mp4": panoramas(1)}
+    monkeypatch.setattr(
+        panorama_database, "iter_panorama_frames", lambda path, frame_rate: iter(frames[path.name])
+    )
+    # third.mp4 has no frames to decode: none of its panoramas is named.
+    videos = [
+        SampledVideo(Path("first.mp4"), 0, 2, 0.5),
+        SampledVideo(Path("second.mp4"), 2, 3, 0.5),
+        SampledVideo(Path("third.mp4"), 3, 4, 0.5),
+    ]
+    names = {"front/000000.jpg", "front/000002.jpg", "right/000001.jpg"}
+    fix = GpsFix(0.5, 1.0, 2.0, 3.0)
 
-    assert not exif.get_ifd(ExifTags.IFD.GPSInfo)
+    written = panorama_database.write_image_records(videos, 2.0, 16, names, {1: fix}, tmp_path)
+
+    assert written == ["front/000000.jpg", "right/000001.jpg", "front/000002.jpg"]
+    with RecordReader(image_record_path(tmp_path, "front"), record_pb2.Image) as front:
+        assert front.names() == ["front/000000.jpg", "front/000002.jpg"]
+    with ImageRecords(tmp_path) as records:
+        image = records.read("front/000002.jpg")
+        assert image.focal_length_pixels == 8 and not image.HasField("gps")
+        remap = panorama_database.build_remap("front", 16, 64, 32)
+        assert image.jpeg == panorama_database.render_face(frames["second.mp4"][0], remap)
+        assert decode(image).shape == (16, 16, 3)
+        gps = records.read("right/000001.jpg").gps
+        assert (gps.latitude, gps.longitude, gps.altitude) == (1.0, 2.0, 3.0)
+
+
+def test_failed_decode_leaves_no_index(tmp_path, monkeypatch):
+    def failing(path, frame_rate):
+        yield panoramas(1)[0]
+        raise SystemExit("FFmpeg failed")
+
+    monkeypatch.setattr(panorama_database, "iter_panorama_frames", failing)
+    with pytest.raises(SystemExit):
+        panorama_database.write_image_records(
+            [SampledVideo(Path("a.mp4"), 0, 2, 0.5)], 2.0, 16, {"front/000000.jpg"}, {}, tmp_path,
+        )
+    assert not index_path(image_record_path(tmp_path, "front")).exists()
+
+
+def test_database_lists_the_decoded_faces_as_rig_frames(tmp_path, monkeypatch):
+    # The frame count promised three panoramas; FFmpeg decoded two.
+    monkeypatch.setattr(
+        panorama_database, "sampled_videos",
+        lambda paths, frame_rate: [SampledVideo(Path(paths[0]), 0, 3, 0.5)],
+    )
+    monkeypatch.setattr(panorama_database, "iter_panorama_frames", lambda *args: iter(panoramas(2)))
+
+    panorama_database.build_database(["a.mp4"], tmp_path, 2.0, 16, ["front", "up"], {})
+
+    assert sorted(path.name for path in (tmp_path / "records/images").glob("*.index")) == [
+        "front.index", "up.index",
+    ]
+    with RecordReader(image_record_path(tmp_path / "records", "up"), record_pb2.Image) as up:
+        assert up.names() == ["up/000000.jpg", "up/000001.jpg"]
+    with pycolmap.Database.open(tmp_path / "database.db") as database:
+        assert sorted(image.name for image in database.read_all_images()) == [
+            "front/000000.jpg", "front/000001.jpg", "up/000000.jpg", "up/000001.jpg",
+        ]
+        frames = database.read_all_frames()
+        assert len(frames) == 2 and all(len(frame.data_ids) == 2 for frame in frames)
+    assert not (tmp_path / "images").exists()
 
 
 @pytest.mark.parametrize("face, left_column_u, right_column_u", [

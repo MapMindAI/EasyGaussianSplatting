@@ -96,7 +96,11 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   └── stitching_test.py     # The pass-through until stitching lands.
 │   ├── mapping_pipeline.py       # The four mapping stages end to end.
 │   ├── export_records.py         # Registered cube faces rendered again into per-face image records.
-│   ├── export_records_test.py    # Registered-only export, skipped videos, interrupted writes, and the sampling check.
+│   ├── export_records_test.py    # The sampling check.
+│   ├── image_records.py          # A workspace's per-face image records, and point colors from them.
+│   ├── image_records_test.py     # Point colors averaged over observations.
+│   ├── images_to_records.py      # An older workspace's image files converted into image records.
+│   ├── images_to_records_test.py # JPEG bytes, GPS, and focal length carried over.
 │   ├── image_selection.py        # Images training leaves out: sparse coverage, repeated views.
 │   ├── image_selection_test.py   # Coverage, redundant views, and the dataset filter.
 │   ├── onnx_session.py           # ONNX Runtime sessions on CUDA, else the CPU; ImageNet normalization.
@@ -105,8 +109,8 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── gps.py                    # Capture GPS as face EXIF, UTM priors, and map alignment.
 │   ├── gps_test.py               # Track parsing, the fit, and the alignment.
 │   ├── mapping_pipeline_test.py  # Gravity levelling of the solved map.
-│   ├── panorama_database.py      # Panorama video to a cube-map rig database.
-│   ├── panorama_database_test.py # Image counts, FFmpeg decode commands, and face orientation.
+│   ├── panorama_database.py      # Panorama video to cube-face records and a rig database.
+│   ├── panorama_database_test.py # Image counts, decode commands, records, the database, and face orientation.
 │   └── train_gsplat_with_masks.py # simple_trainer entrypoint; reads JobParameters.
 ├── scripts/
 │   ├── run_pipeline.sh           # Host: the whole pipeline in one `docker run`.

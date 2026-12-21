@@ -8,8 +8,8 @@ centre. Mapping the faces as a rig leaves global SfM one pose to solve per
 panorama instead of one per face, and holds the faces' relative orientations
 at their exact values.
 """
+import contextlib
 import json
-import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +21,9 @@ import numpy as np
 import pycolmap
 from pycolmap import logging
 
+from common.record.recorder import RecordWriter, index_path
+
+from .image_records import RECORDS_DIRECTORY, image_message, image_record_path
 from .triton.extraction import GLOBAL_FEATURES_FILENAME
 
 # forward, up, right, in equirect camera axes (+X left, +Y up, +Z forward).
@@ -44,11 +47,6 @@ DEFAULT_FACES = ("front", "right", "back", "left", "up", "down")
 # The rig's reference sensor: every other face's sensor_from_rig is expressed
 # relative to this one.
 REFERENCE_FACE = "front"
-
-# A 90-degree face spans a 36 mm full-frame width at an 18 mm focal length, so
-# this EXIF gives a face_size / 2 pixel focal length at any face size.
-FOCAL_LENGTH_IN_35MM_FORMAT = 18
-
 
 def face_to_equirect_matrix(face):
     """Camera axes (x=right, y=down, z=forward) expressed in equirect-camera
@@ -113,35 +111,6 @@ def face_camera(camera_id, face_size):
     # lengths from the view graph unless it is told that.
     camera.has_prior_focal_length = True
     return camera
-
-
-def _degrees_minutes_seconds(degrees):
-    degrees = abs(degrees)
-    minutes = (degrees - int(degrees)) * 60
-    return (float(int(degrees)), float(int(minutes)), (minutes - int(minutes)) * 60)
-
-
-def exif_segment(fix=None):
-    """A JPEG APP1 segment carrying FOCAL_LENGTH_IN_35MM_FORMAT and, given a GPS
-    fix (latitude, longitude, altitude), its position."""
-    from PIL import ExifTags, Image
-
-    exif = Image.Exif()
-    exif[ExifTags.IFD.Exif] = {
-        ExifTags.Base.FocalLength: float(FOCAL_LENGTH_IN_35MM_FORMAT),
-        ExifTags.Base.FocalLengthIn35mmFilm: FOCAL_LENGTH_IN_35MM_FORMAT,
-    }
-    if fix is not None:
-        exif[ExifTags.IFD.GPSInfo] = {
-            ExifTags.GPS.GPSLatitudeRef: "N" if fix.latitude >= 0 else "S",
-            ExifTags.GPS.GPSLatitude: _degrees_minutes_seconds(fix.latitude),
-            ExifTags.GPS.GPSLongitudeRef: "E" if fix.longitude >= 0 else "W",
-            ExifTags.GPS.GPSLongitude: _degrees_minutes_seconds(fix.longitude),
-            ExifTags.GPS.GPSAltitudeRef: b"\x00" if fix.altitude >= 0 else b"\x01",
-            ExifTags.GPS.GPSAltitude: abs(float(fix.altitude)),
-        }
-    payload = exif.tobytes()
-    return b"\xff\xe1" + (len(payload) + 2).to_bytes(2, "big") + payload
 
 
 def default_face_size(video_path):
@@ -258,19 +227,6 @@ def render_face(panorama, remap):
     return jpeg.tobytes()
 
 
-def write_face(path, panorama, remap, segment):
-    """Writes the face as a JPEG with the EXIF `segment`, then evicts it from the
-    page cache: on a network mount, written pages queue faster than they flush
-    and count toward the container's memory limit until they do."""
-    jpeg = render_face(panorama, remap)
-    with open(path, "wb") as file:
-        # The EXIF segment follows the start-of-image marker.
-        file.write(jpeg[:2] + segment + jpeg[2:])
-        file.flush()
-        os.fsync(file.fileno())
-        os.posix_fadvise(file.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
-
-
 @dataclass(frozen=True)
 class SampledVideo:
     path: Path
@@ -325,15 +281,65 @@ def iter_sampled_panoramas(videos, frame_rate, face_size, faces):
             yield video.start_frame_index + local_index, panorama, remaps
 
 
+def write_image_records(videos, frame_rate, face_size, names, frame_fixes, records_path):
+    """Renders the cube-face images in `names` from `videos` into one record per
+    face under `records_path`; returns the names written, in order.
+    `frame_fixes` maps frame indices to the GPS fix their faces carry."""
+    parsed = [parse_image_name(name) for name in names]
+    faces = [face for face in FACE_AXES if face in {face for face, _ in parsed}]
+    frame_indices = {frame_index for _, frame_index in parsed}
+    # A video holding none of the names is not decoded at all.
+    videos = [
+        video for video in videos
+        if any(video.start_frame_index <= index < video.stop_frame_index for index in frame_indices)
+    ]
+    focal_length = face_focal_length(face_size)
+    written = []
+    pending = []
+
+    def write_face(writer, name, panorama, remap, fix):
+        writer.write(name, image_message(render_face(panorama, remap), focal_length, fix))
+
+    def wait_pending():
+        for name, task in pending:
+            task.result()
+            written.append(name)
+        pending.clear()
+
+    with contextlib.ExitStack() as stack:
+        # cv2 and the record syncs release the GIL, so the faces render and write
+        # in parallel; one task per face at a time keeps each record in order.
+        pool = stack.enter_context(ThreadPoolExecutor(len(faces)))
+        writers = {
+            face: stack.enter_context(RecordWriter(image_record_path(records_path, face)))
+            for face in faces
+        }
+        for frame_index, panorama, remaps in iter_sampled_panoramas(
+            videos, frame_rate, face_size, faces
+        ):
+            # The previous panorama's faces were written while FFmpeg decoded this one.
+            wait_pending()
+            fix = frame_fixes.get(frame_index)
+            for face in faces:
+                name = image_name(face, frame_index)
+                if name in names:
+                    task = pool.submit(write_face, writers[face], name, panorama, remaps[face], fix)
+                    pending.append((name, task))
+        wait_pending()
+    return written
+
+
 def build_database(video_paths, workspace_path, frame_rate, face_size, faces,
                    frame_fixes):
-    """Writes `<workspace_path>/images/<face>/` and a `database.db` holding one
-    camera per face, the rig mounting them, and one frame per panorama. A
-    `face_size` of None takes the first video's `default_face_size`.
-    `frame_fixes` maps frame indices to the GPS fix their faces' EXIF carries.
+    """Writes the cube faces into `<workspace_path>/records/images/<face>` and a
+    `database.db` holding one camera per face, the rig mounting them, and one
+    frame per panorama. A `face_size` of None takes the first video's
+    `default_face_size`. `frame_fixes` maps frame indices to the GPS fix their
+    faces' records carry.
 
-    Returns without touching a complete database: later stages write their own
-    output into that same file, so rebuilding it would throw their work away.
+    Returns without touching a complete database and records: later stages
+    write their own output into that same database, so rebuilding it would
+    throw their work away.
     """
     video_paths = [Path(video_path) for video_path in video_paths]
     if not video_paths:
@@ -342,7 +348,11 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces,
     desired_image_count = expected_image_count(videos, faces)
     workspace_path = Path(workspace_path)
     database_path = workspace_path / "database.db"
-    if database_path.exists():
+    records_path = workspace_path / RECORDS_DIRECTORY
+    records_complete = all(
+        index_path(image_record_path(records_path, face)).exists() for face in faces
+    )
+    if database_path.exists() and records_complete:
         with pycolmap.Database.open(database_path) as database:
             database_image_count = database.num_images()
             if desired_image_count and database_image_count == desired_image_count:
@@ -356,11 +366,22 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces,
     if face_size is None:
         face_size = default_face_size(video_paths[0])
 
-    images_dir = workspace_path / "images"
-    for face in faces:
-        (images_dir / face).mkdir(parents=True, exist_ok=True)
     database_path.unlink(missing_ok=True)
     (workspace_path / GLOBAL_FEATURES_FILENAME).unlink(missing_ok=True)
+    logging.info(
+        f"Database settings: frame_rate={frame_rate}, face_size={face_size}, "
+        f"faces={','.join(faces)}"
+    )
+    names = {
+        image_name(face, frame_index)
+        for video in videos
+        for frame_index in range(video.start_frame_index, video.stop_frame_index)
+        for face in faces
+    }
+    # The database lists what was decoded, which a video's frame count only estimates.
+    written = set(write_image_records(videos, frame_rate, face_size, names, frame_fixes, records_path))
+    if not written:
+        sys.exit(f"Extracted no frames from {', '.join(map(str, video_paths))}")
 
     cameras = {face: face_camera(index, face_size) for index, face in enumerate(faces, start=1)}
     rig = pycolmap.Rig()
@@ -370,16 +391,9 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces,
         if face != REFERENCE_FACE:
             rig.add_sensor(cameras[face].sensor_id, sensor_from_rig(face))
 
-    logging.info(
-        f"Database settings: frame_rate={frame_rate}, face_size={face_size}, "
-        f"faces={','.join(faces)}"
-    )
-
     image_id = 0
-    writes = []
+    frame_indices = sorted({parse_image_name(name)[1] for name in written})
     with (
-        # cv2 releases the GIL, so the faces remap and encode in parallel.
-        ThreadPoolExecutor(len(faces)) as pool,
         pycolmap.Database.open(database_path) as database,
         # One commit: per-row commits are a round trip each to a network mount,
         # and an incomplete database is rebuilt anyway.
@@ -388,41 +402,24 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces,
         for camera in cameras.values():
             database.write_camera(camera, use_camera_id=True)
         database.write_rig(rig, use_rig_id=True)
-
-        for frame_index, panorama, remaps in iter_sampled_panoramas(
-            videos, frame_rate, face_size, faces
-        ):
+        for frame_index in frame_indices:
             frame = pycolmap.Frame()
             frame.frame_id = frame_index + 1
             frame.rig_id = rig.rig_id
-            # The previous frame's faces encoded while FFmpeg decoded this one.
-            for write in writes:
-                write.result()
-            segment = exif_segment(frame_fixes.get(frame_index))
-            writes = [
-                pool.submit(
-                    write_face, images_dir / image_name(face, frame_index),
-                    panorama, remaps[face], segment,
-                )
-                for face in faces
-            ]
             for face in faces:
+                name = image_name(face, frame_index)
+                if name not in written:
+                    continue
                 image_id += 1
                 image = pycolmap.Image(
-                    name=image_name(face, frame_index),
-                    camera_id=cameras[face].camera_id,
-                    image_id=image_id,
+                    name=name, camera_id=cameras[face].camera_id, image_id=image_id
                 )
                 database.write_image(image, use_image_id=True)
                 frame.add_data_id(image.data_id)
             database.write_frame(frame, use_frame_id=True)
-        for write in writes:
-            write.result()
 
-    if image_id == 0:
-        sys.exit(f"Extracted no frames from {', '.join(map(str, video_paths))}")
     logging.info(
-        f"Registered {image_id // len(faces)} panorama frames x {len(faces)} faces "
+        f"Registered {len(frame_indices)} panorama frames x {len(faces)} faces "
         f"in {database_path}"
     )
     return videos
