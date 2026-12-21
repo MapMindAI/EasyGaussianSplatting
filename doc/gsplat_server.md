@@ -176,6 +176,10 @@ Setting `mcmc_prune_every` deletes low-significance Gaussians and, unless
 for settings and supported modes. No shipped config prunes: with `cap_max` kept,
 pruning tied or lost to no pruning
 ([benchmark](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---MCMC-Significance-Pruning#keeping-cap_max)).
+`mcmc_detail_split_enabled` splits detailed Gaussians along their longest axis
+into part of MCMC's dead rows; it is experimental and off in every shipped
+config (see [detail-aware splitting](detail_split_mcmc.md)). `random_seed`
+seeds the trainer.
 Regenerate client/server protobuf bindings
 after updating the schema.
 
