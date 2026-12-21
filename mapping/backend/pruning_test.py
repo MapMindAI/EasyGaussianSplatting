@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from gsplat_server.parameters import load_default_parameters, load_parameters
+from common.parameters import load_default_parameters, load_parameters
 from common.proto import gsplat_pb2
 from mapping.backend.pruning import (
     load_training_mask, pruning_steps, removal_mask, validate_pruning,

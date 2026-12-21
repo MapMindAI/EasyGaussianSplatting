@@ -215,10 +215,8 @@ map agreed: metres on a capture whose GPS only covers part of the run, tens of
 centimetres on a clean one. The map is left alone, unaligned, when fewer than
 three frames have both a pose and a fix.
 
-The file stays in the mapping workspace. `gsplat_server/client.py` uploads
-`images/`, `sparse/`, `masks/` and `excluded_images.txt` only, so a model trained on the server comes
-back in the `sparse/0/` frame but without it; keep the workspace, or carry the
-file yourself, to put the trained model back in world coordinates.
+The file stays in the mapping workspace: a trained model is in the `sparse/0/`
+frame, and the file puts it back in world coordinates.
 
 `scripts/run_pipeline.sh` runs this stage between stitching and training as part
 of the whole pipeline, passing `TRITON_URL` through to it.

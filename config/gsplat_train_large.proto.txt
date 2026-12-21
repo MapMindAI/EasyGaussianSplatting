@@ -49,11 +49,11 @@ quats_lr: 0.001
 mask_people: false
 mask_sky: false
 # Colour the splats are composited over, in [0, 1] per channel. Leave it out
-# and gsplat renders onto black instead. See doc/gsplat_server.md.
+# and gsplat renders onto black instead. See doc/local_gsplat_training.md.
 background_color { red: 1.0 green: 1.0 blue: 1.0 }
 
 # Predict depth with VGGT-Omega and supervise training on it, when the
-# upload carried no depths/ of its own. Off by default: it costs another pass
+# workspace holds no depths/ of its own. Off by default: it costs another pass
 # over the images and needs the depth model served alongside the others.
 run_depth: true
 # Weight of the depth term in the loss. 0.003 scored best in the depth weight

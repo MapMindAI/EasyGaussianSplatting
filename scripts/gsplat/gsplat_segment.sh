@@ -12,7 +12,7 @@ python3 - "${1:?usage: $0 <workspace> <parameters.proto.txt>}" "${2:?parameters 
 import sys
 from pathlib import Path
 
-from gsplat_server.parameters import load_parameters
+from common.parameters import load_parameters
 
 directory = Path(sys.argv[1])
 parameters = load_parameters(sys.argv[2])

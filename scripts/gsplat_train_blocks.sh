@@ -71,7 +71,7 @@ source scripts/gsplat/gsplat_runs.sh
 export PYTHONPATH="$PWD"
 
 # The scene's test images, held out of every block.
-TEST_EVERY=$(python3 -c 'import sys; from gsplat_server.parameters import load_parameters
+TEST_EVERY=$(python3 -c 'import sys; from common.parameters import load_parameters
 print(load_parameters(sys.argv[1]).test_every)' "${BLOCK_PARAMETERS}")
 log "Held-out test images: every ${TEST_EVERY}th"
 

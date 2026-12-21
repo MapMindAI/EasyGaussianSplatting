@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from gsplat_server.parameters import masking_enabled
+from common.parameters import masking_enabled
 from common.proto import gsplat_pb2
 
 MAXIMUM_REGION_HITS = 1_000_000

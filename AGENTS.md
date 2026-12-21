@@ -11,31 +11,24 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── requirements-test.txt     # Test-only dependencies.
 │   └── docker/
 │       ├── dev.dockerfile        # COLMAP, Insta360 SDK, ExifTool, FFmpeg, and gsplat.
-│       ├── jetson.dockerfile     # arm64 image: JetPack 6 CUDA and gsplat.
 │       └── installers/           # Docker image installation scripts.
-├── common/                       # Shared by the server, mapping, and training: protos, records, and utilities.
+├── common/                       # Shared by mapping and training: protos, records, parameters, and utilities.
 │   ├── proto/                    # Every proto, build.sh, and the generated bindings.
 │   │   ├── build.sh              # Generates the gitignored *_pb2*.py bindings.
-│   │   ├── gsplat.proto          # The gRPC service and JobParameters.
+│   │   ├── gsplat.proto          # JobParameters, the training parameters.
 │   │   └── record.proto          # Image, Depth, Segmentation, and the record index.
 │   ├── record/                   # Per-face records of image, depth, and mask protos with an index.
 │   │   ├── recorder.py           # Record writer and random-access reader.
 │   │   └── recorder_test.py      # Round trips, empty messages, and interrupted writes.
+│   ├── parameters.py             # JobParameters text-protobuf helpers.
+│   ├── parameters_test.py        # Defaults layering and round trips.
 │   ├── file_listing.py           # Files under a directory without a request per file.
 │   ├── file_listing_test.py      # Nested files, symlinked folders, and a missing directory.
 │   ├── onnx_session.py           # ONNX Runtime sessions on CUDA, else the CPU; ImageNet normalization.
 │   └── progress.py               # Thread pool with a progress bar.
 ├── config/                       # Shipped JobParameters defaults (*.proto.txt).
 ├── data/                         # Local datasets and captures; not repo-managed (see §5).
-├── doc/                          # Pipeline, tooling, and server guides.
-├── gsplat_server/                # gRPC training server (see doc/gsplat_server.md).
-│   ├── server.py                 # gRPC service and job queue.
-│   ├── server_test.py            # Job store, uploads, and service preconditions.
-│   ├── serve.sh                  # Container: start the service.
-│   ├── run_server.sh             # Host: start the service via Docker.
-│   ├── client.py                 # Command-line client.
-│   ├── parameters.py             # JobParameters text-protobuf helpers.
-│   └── parameters_test.py        # Defaults layering and round trips.
+├── doc/                          # Pipeline, tooling, and training guides.
 ├── mapping/
 │   ├── benchmark/                # Parameter sweeps and their Markdown report.
 │   │   ├── evaluate_sweep.sh     # Each run's checkpoint in a sweep or workspace evaluated with another test_every.
@@ -130,7 +123,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │       └── gsplat_depth.sh       # Container: VGGT-Omega depths when run_depth is set.
 ├── third_party/
 │   ├── gsplat/                   # gsplat submodule the training stage uses.
-│   ├── colmap/                   # COLMAP source the Jetson image builds from.
+│   ├── colmap/                   # COLMAP source; no longer built by any image.
 │   └── EasyTensorRT/             # Triton server and clients for the features.
 ├── conftest.py                   # Puts the repo root on sys.path for the tests.
 ├── LICENSE                       # Apache 2.0, as gsplat.

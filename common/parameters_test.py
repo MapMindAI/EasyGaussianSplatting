@@ -2,7 +2,7 @@
 
 import pytest
 
-from gsplat_server.parameters import (
+from common.parameters import (
     apply_overrides,
     DEFAULT_PARAMETERS_PATH,
     load_default_parameters,

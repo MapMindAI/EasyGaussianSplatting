@@ -2,22 +2,6 @@ syntax = "proto3";
 
 package gsplat;
 
-service GsplatService {
-  rpc SubmitJob(stream SubmitJobRequest) returns (Job);
-  rpc ListJobs(ListJobsRequest) returns (ListJobsResponse);
-  rpc GetJob(GetJobRequest) returns (Job);
-  rpc StreamLog(StreamLogRequest) returns (stream LogChunk);
-  rpc DownloadResult(DownloadResultRequest) returns (stream ResultChunk);
-  rpc DeleteJob(DeleteJobRequest) returns (DeleteJobResponse);
-  rpc StopAllJobs(StopAllJobsRequest) returns (StopAllJobsResponse);
-}
-
-message SubmitJobRequest {
-  oneof payload {
-    JobParameters parameters = 1;
-    bytes archive_chunk = 2;
-  }
-}
 message JobParameters {
   // Number of optimization steps and evaluation/save schedule.
   int32 iterations = 1;
@@ -65,17 +49,17 @@ message JobParameters {
   bool packed = 18;
   // Optimize camera poses alongside the model.
   bool pose_opt = 19;
-  // Mask people with Mask R-CNN before training when the upload has no masks/.
+  // Mask people with Mask R-CNN before training when the workspace has no masks/.
   // Training and the depth cloud read masks/ only when this or mask_sky is set.
   bool mask_people = 20;
-  // Mask sky with U²-Net before training when the upload has no masks/.
+  // Mask sky with U²-Net before training when the workspace has no masks/.
   bool mask_sky = 21;
   // Colour the splats are composited over, so a region no Gaussian covers --
   // the masked sky above all -- renders as this instead of black. Left unset,
   // gsplat renders onto black as it does without it.
   Color background_color = 22;
-  // Predict depth for the uploaded images with VGGT-Omega, when the upload
-  // carried no depths/ directory of its own, and seed the Gaussians from the
+  // Predict depth for the training images with VGGT-Omega, when the workspace
+  // holds no depths/ directory of its own, and seed the Gaussians from the
   // merged depth cloud.
   bool run_depth = 23;
   // Weight of the depth term in the loss; 0 leaves the term off. The gsplat
@@ -118,7 +102,7 @@ message JobParameters {
   // relocates after that, so the opacity term only dims every Gaussian.
   bool stop_regularization_after_refinement = 35;
   // PhysGaussian's anisotropy penalty on largest / smallest scale past
-  // max_scale_ratio; 0 is off (see doc/gsplat_server.md).
+  // max_scale_ratio; 0 is off (see doc/local_gsplat_training.md).
   float anisotropy_reg_weight = 40;
   float max_scale_ratio = 41;
   reserved 43;
@@ -149,29 +133,4 @@ enum Strategy {
   STRATEGY_UNSPECIFIED = 0;
   STRATEGY_DEFAULT = 1;
   STRATEGY_MCMC = 2;
-}
-message Job {
-  string id = 1;
-  string state = 2;
-  JobParameters parameters = 3;
-  double created_at = 4;
-  double started_at = 5;
-  double finished_at = 6;
-  string error = 7;
-  // Jobs the worker trains before this one; 0 unless the job is queued.
-  int32 queue_position = 8;
-}
-message ListJobsRequest {}
-message ListJobsResponse { repeated Job jobs = 1; }
-message GetJobRequest { string id = 1; }
-message StreamLogRequest { string id = 1; int64 offset = 2; }
-message LogChunk { bytes data = 1; int64 offset = 2; }
-message DownloadResultRequest { string id = 1; }
-message ResultChunk { bytes data = 1; }
-message DeleteJobRequest { string id = 1; }
-message DeleteJobResponse { string id = 1; }
-message StopAllJobsRequest {}
-message StopAllJobsResponse {
-  int32 queued_jobs = 1;
-  bool running_job = 2;
 }

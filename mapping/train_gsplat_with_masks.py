@@ -435,7 +435,7 @@ import gsplat.strategy  # noqa: E402
 import datasets.colmap  # noqa: E402
 from datasets.colmap import Dataset, Parser  # noqa: E402
 from datasets.normalize import transform_points  # noqa: E402
-from gsplat_server.parameters import load_parameters, masking_enabled  # noqa: E402
+from common.parameters import load_parameters, masking_enabled  # noqa: E402
 from mapping.depth.depth_maps import (  # noqa: E402
     DEPTH_SUFFIX,
     DepthFilter,

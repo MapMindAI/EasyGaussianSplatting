@@ -53,7 +53,7 @@ export PYTHONPATH="$PWD"
 export PYTORCH_ALLOC_CONF=expandable_segments:True
 
 mkdir -p "${RESULT_DIR}"
-python3 -c 'import sys; from gsplat_server.parameters import apply_overrides, load_parameters, parameters_to_complete_text
+python3 -c 'import sys; from common.parameters import apply_overrides, load_parameters, parameters_to_complete_text
 sys.stdout.write(parameters_to_complete_text(apply_overrides(load_parameters(sys.argv[1]), sys.argv[2:])))' \
   "${PARAMETERS_PATH}" "${OVERRIDES[@]}" > "${RESULT_DIR}/cfg.proto.txt"
 # Every later stage reads the resolved parameters, overrides included.

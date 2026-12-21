@@ -1,4 +1,4 @@
-# JobParameters defaults shipped by the gsplat training server.
+# JobParameters defaults, which every parameters file is layered over.
 #
 # The main detail lever is the final Gaussian count. Lower grow_grad2d or
 # prune_opa, or raise refine_stop_iter, to retain more detail at the cost of
@@ -43,7 +43,7 @@ scale_reg_weight: 0.01
 # Drop both terms from refine_stop_iter on, when MCMC no longer relocates.
 stop_regularization_after_refinement: false
 # PhysGaussian's anisotropy penalty; 0 is off, as every weight costs PSNR
-# (wiki: Benchmark - Anisotropy Weight Sweep; doc/gsplat_server.md).
+# (wiki: Benchmark - Anisotropy Weight Sweep; doc/local_gsplat_training.md).
 anisotropy_reg_weight: 0
 max_scale_ratio: 5
 
@@ -129,13 +129,13 @@ pose_opt_lr: 0.00001
 mask_people: false
 mask_sky: false
 # Colour the splats are composited over, in [0, 1] per channel. Leave it out
-# and gsplat renders onto black instead. See doc/gsplat_server.md.
+# and gsplat renders onto black instead. See doc/local_gsplat_training.md.
 background_color { red: 1.0 green: 1.0 blue: 1.0 }
 
 
 # TODO: depth loss still need more work. depth and render performance seems could
 #       be obtain at the same time
-# Predict depth with VGGT-Omega, when the upload carried no depths/ of its own,
+# Predict depth with VGGT-Omega, when the workspace holds no depths/ of its own,
 # and start the Gaussians from the merged depth cloud. Off by default: it costs
 # another pass over the images on the GPU.
 run_depth: false

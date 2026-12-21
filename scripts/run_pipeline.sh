@@ -44,7 +44,7 @@ docker run -i "${DOCKER_RUN_FLAGS[@]}" \
   "${DOCKER_IMAGE}" bash -s <<'CONTAINER'
 set -euo pipefail
 
-# The repo root, so mapping/ can import gsplat_server for the parameter schema.
+# The repo root, so mapping/ can import common/ for the parameter schema.
 export PYTHONPATH="${PWD}${PYTHONPATH:+:${PYTHONPATH}}"
 source scripts/gsplat_env.sh
 
