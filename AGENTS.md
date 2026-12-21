@@ -123,7 +123,6 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │       └── gsplat_depth.sh       # Container: VGGT-Omega depths when run_depth is set.
 ├── third_party/
 │   ├── gsplat/                   # gsplat submodule the training stage uses.
-│   ├── colmap/                   # COLMAP source; no longer built by any image.
 │   └── EasyTensorRT/             # Triton server and clients for the features.
 ├── conftest.py                   # Puts the repo root on sys.path for the tests.
 ├── LICENSE                       # Apache 2.0, as gsplat.
