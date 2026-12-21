@@ -6,8 +6,8 @@ ROI), so per-image masks are attached here instead: its __getitem__ is wrapped
 to load "<data_dir>/masks/<image_name>.png" alongside each image. Images
 listed in "<data_dir>/excluded_images.txt" (mapping/image_selection.py) are
 left out of both splits. Takes
-simple_trainer's own arguments, plus --job_parameters, --skip_render_images, and
---cache_images_gpu.
+simple_trainer's own arguments, plus --job_parameters, --skip_render_images,
+--render_image_indices <i,j,...>, and --cache_images_gpu.
 """
 import concurrent.futures
 import functools
@@ -561,9 +561,17 @@ def load_job_parameters():
     return parameters
 
 
-def skip_render_images(trainer_globals):
-    """Drop eval's side-by-side render PNGs, seconds each at full resolution; the metrics stay."""
-    with_imageio(trainer_globals, imwrite=lambda *arguments, **keywords: None)
+def keep_render_images(trainer_globals, indices):
+    """Write eval's side-by-side render PNGs, seconds each at full resolution, only for
+    the validation images at `indices`; the metrics stay."""
+    imwrite = trainer_globals["imageio"].imwrite
+
+    def write_selected(path, *arguments, **keywords):
+        # eval names them <stage>_step<step>_<index:04d>.png.
+        if int(pathlib.Path(path).stem.rsplit("_", 1)[1]) in indices:
+            imwrite(path, *arguments, **keywords)
+
+    with_imageio(trainer_globals, imwrite=write_selected)
 
 
 original_cli = gsplat.distributed.cli
@@ -590,15 +598,20 @@ def cli_with_configuration(function, configuration, verbose=False):
     if os.path.exists(excluded_images_path):
         exclude_images(Dataset, excluded_images_path)
     save_scene_transform(function.__globals__, configuration.result_dir)
-    if render_images_skipped:
-        skip_render_images(function.__globals__)
+    if kept_render_images is not None:
+        keep_render_images(function.__globals__, kept_render_images)
     return original_cli(function, configuration, verbose=verbose)
 
 
 gsplat.distributed.cli = cli_with_configuration
-render_images_skipped = "--skip_render_images" in sys.argv
-if render_images_skipped:
+kept_render_images = None
+if "--skip_render_images" in sys.argv:
     sys.argv.remove("--skip_render_images")
+    kept_render_images = set()
+if "--render_image_indices" in sys.argv:
+    position = sys.argv.index("--render_image_indices")
+    kept_render_images = {int(index) for index in sys.argv[position + 1].split(",")}
+    del sys.argv[position:position + 2]
 if "--cache_images_gpu" in sys.argv:
     # simple_trainer preloads under --cache_images; cache_encoded_images decides what.
     sys.argv.remove("--cache_images_gpu")

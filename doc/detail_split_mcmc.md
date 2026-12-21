@@ -132,3 +132,12 @@ The report compares each run view by view with the same-seed baseline on the
 held-out views (test_every 64) and on every 8th view, by distance tercile and
 cube face, and averages each configuration's change over seeds. It also
 summarizes the splits and the cost.
+
+To see the change, `mapping/benchmark/detail_split_comparison.sh <sweep> [run] [count]`
+picks the held-out close views where `run` (default `S6_max_radius_8`) gains
+most PSNR over `S0_baseline` and the far views where it loses most (4 each),
+renders them from every seed-42 run's checkpoint into
+`<run>/renders_comparison/`, and writes one sheet per view to
+`<sweep>/comparison/`: ground truth and each run with its PSNR, then the
+window where the run's error changes most, zoomed. `comparison/views.csv`
+lists the views. A rendered run is skipped on the next call.
