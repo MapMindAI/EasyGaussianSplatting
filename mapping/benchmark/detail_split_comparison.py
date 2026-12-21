@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Side-by-side renders of the detail-aware splitting benchmark (doc/detail_split_mcmc.md).
+"""Side-by-side renders of runs against a baseline (doc/detail_split_mcmc.md).
 
-`select` picks, in each distance tercile of the held-out views, those where a
-run gains most PSNR over the baseline, those where it loses most, and those
-nearest the tercile's median change, and prints their validation indices for
---render_image_indices. `compose` puts each view's ground truth and every
-run's render (eval's <run>/renders_comparison/renders PNGs) in a row, with a
-zoomed crop of the window where the run's error improves most (a view it
-gains on) or worsens most (one it loses on) below them, into <sweep>/comparison/. `config` writes a run's parameters
-without the fields this checkout does not know, such as another experiment's
-training settings, so any sweep's checkpoints can be rendered.
+Runs may come from different sweeps of one workspace. `select` picks, for each
+run and distance tercile of the held-out views, those where the run gains most
+PSNR over the baseline, those where it loses most, and those nearest the
+tercile's median change, and prints their validation indices for
+--render_image_indices. `compose` puts each view's ground truth, the
+baseline's render, and every run's (eval's <run>/renders_comparison/renders
+PNGs) in a row, with a zoomed crop of the window where the chosen run's error
+improves most (a view it gains on) or worsens most (one it loses on) below
+them. `config` writes a run's parameters without the fields this checkout does
+not know, such as another experiment's training settings, so any sweep's
+checkpoints can be rendered.
 """
 
 import argparse
@@ -25,7 +27,6 @@ from mapping.backend.detail_split import VIEW_DEPTHS_NAME
 from mapping.benchmark.summarize_detail_split_mcmc import read_view_depths, view_groups
 from mapping.benchmark.summarize_gsplat_sweep import latest_step_file
 
-COMPARISON_NAME = "comparison"
 VIEWS_NAME = "views.csv"
 RENDERS_NAME = "renders_comparison"
 GROUPS = ("close", "medium", "far")
@@ -45,26 +46,30 @@ def read_rows(stats_dir):
 
 
 def select_views(baseline_rows, run_rows, depths, count):
-    """[(group, kind, image, index, baseline PSNR, run PSNR)]: in each tercile, the
-    `count` views with the largest PSNR gain, the largest loss, and the change
-    nearest the median, each view at most once."""
-    if [row["image"] for row in baseline_rows] != [row["image"] for row in run_rows]:
-        raise SystemExit("the baseline and the run were evaluated on different views")
-    psnr = {row["image"]: (index, float(row["psnr"]), float(run_rows[index]["psnr"]))
-            for index, row in enumerate(baseline_rows)}
-    groups = view_groups(list(psnr), depths)
+    """[(group, kind, run, image, index, baseline PSNR, run PSNR)]: in each tercile
+    and for each run of `run_rows` (name: rows), the `count` views with the
+    largest PSNR gain, the largest loss, and the change nearest the median, each
+    view at most once per tercile."""
+    images = [row["image"] for row in baseline_rows]
+    if any([row["image"] for row in rows] != images for rows in run_rows.values()):
+        raise SystemExit("the baseline and the runs were evaluated on different views")
+    baseline_psnr = [float(row["psnr"]) for row in baseline_rows]
+    groups = view_groups(images, depths)
     views = []
     for group in GROUPS:
-        members = next(images for label, images in groups.items() if label.startswith(group))
-        change = {image: psnr[image][2] - psnr[image][1] for image in members}
-        median = float(np.median(list(change.values())))
-        orders = {"gain": lambda image: -change[image], "loss": lambda image: change[image],
-                  "typical": lambda image: abs(change[image] - median)}
+        members = [images.index(image) for image in
+                   next(members for label, members in groups.items() if label.startswith(group))]
         chosen = set()
         for kind in KINDS:
-            ranked = [image for image in sorted(members, key=orders[kind]) if image not in chosen][:count]
-            chosen.update(ranked)
-            views += [(group, kind, image, *psnr[image]) for image in ranked]
+            for run, rows in run_rows.items():
+                change = {index: float(rows[index]["psnr"]) - baseline_psnr[index] for index in members}
+                median = float(np.median(list(change.values())))
+                order = {"gain": lambda index: -change[index], "loss": lambda index: change[index],
+                         "typical": lambda index: abs(change[index] - median)}[kind]
+                ranked = [index for index in sorted(members, key=order) if index not in chosen][:count]
+                chosen.update(ranked)
+                views += [(group, kind, run, images[index], index, baseline_psnr[index],
+                           float(rows[index]["psnr"])) for index in ranked]
     return views
 
 
@@ -72,7 +77,7 @@ def write_views(path, views):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as stream:
         writer = csv.writer(stream)
-        writer.writerow(["group", "kind", "image", "index", "baseline_psnr", "run_psnr"])
+        writer.writerow(["group", "kind", "run", "image", "index", "baseline_psnr", "run_psnr"])
         writer.writerows(views)
 
 
@@ -112,12 +117,13 @@ def labelled(image, text, font):
     return tile
 
 
-def compose_view(view, renders, run, baseline, font):
-    """One comparison image: full views on top, the zoomed window below."""
+def compose_view(view, renders, baseline, font):
+    """One comparison image: full views on top, the zoomed window around the
+    change of the view's run below."""
     ground_truth = renders[baseline][0]
     sign = -1 if float(view["run_psnr"]) >= float(view["baseline_psnr"]) else 1
     size = max(8, round(min(ground_truth.shape[:2]) * CROP_FRACTION))
-    top, left = crop_window(ground_truth, renders[baseline][1], renders[run][1], size, sign)
+    top, left = crop_window(ground_truth, renders[baseline][1], renders[view["run"]][1], size, sign)
     images = [("ground truth", ground_truth)] + [(name, render) for name, (_, render) in renders.items()]
     rows = []
     for whole in (True, False):
@@ -145,44 +151,38 @@ def compose_view(view, renders, run, baseline, font):
     return sheet
 
 
-def view_depths_path(sweep_dir):
-    """The sweep's view depths, else a detail-split sweep's in the same workspace:
-    they depend on the workspace only."""
-    candidates = [*sorted(sweep_dir.glob(f"*/{VIEW_DEPTHS_NAME}")),
-                  *sorted(sweep_dir.parent.glob(f"detail_split_mcmc*/*/{VIEW_DEPTHS_NAME}"))]
+def view_depths_path(workspace):
+    """A detail-split sweep's view depths: they depend on the workspace only."""
+    candidates = sorted(workspace.glob(f"detail_split_mcmc*/*/{VIEW_DEPTHS_NAME}"))
     if not candidates:
-        raise SystemExit(f"no {VIEW_DEPTHS_NAME} under {sweep_dir} or a detail_split_mcmc* sweep beside it")
+        raise SystemExit(f"no {VIEW_DEPTHS_NAME} in a detail_split_mcmc* sweep of {workspace}")
     return candidates[0]
 
 
 def select(arguments):
-    depths_path = view_depths_path(arguments.sweep_dir)
-    views = select_views(read_rows(arguments.sweep_dir / arguments.baseline / "stats"),
-                         read_rows(arguments.sweep_dir / arguments.run / "stats"),
-                         read_view_depths(depths_path), arguments.count)
-    write_views(arguments.sweep_dir / COMPARISON_NAME / VIEWS_NAME, views)
-    print(",".join(str(view[3]) for view in views))
+    views = select_views(read_rows(arguments.baseline / "stats"),
+                         {run.name: read_rows(run / "stats") for run in arguments.runs},
+                         read_view_depths(view_depths_path(arguments.workspace)), arguments.count)
+    write_views(arguments.output_dir / VIEWS_NAME, views)
+    print(",".join(str(view[4]) for view in views))
 
 
 def compose(arguments):
-    output_dir = arguments.sweep_dir / COMPARISON_NAME
     font = ImageFont.load_default(size=LABEL_SIZE)
-    names = list(dict.fromkeys([arguments.baseline, *arguments.runs, arguments.run]))
+    directories = {run.name: run for run in [arguments.baseline, *arguments.runs]}
     # Sheets of an earlier selection would sit among this one's.
-    for stale in output_dir.glob("*.jpg"):
+    for stale in arguments.output_dir.glob("*.jpg"):
         stale.unlink()
-    for rank, view in enumerate(read_views(output_dir / VIEWS_NAME)):
-        index = int(view["index"])
-        renders = {name: read_canvas(arguments.sweep_dir / name, index) for name in names}
+    for rank, view in enumerate(read_views(arguments.output_dir / VIEWS_NAME)):
+        renders = {name: read_canvas(directory, int(view["index"])) for name, directory in directories.items()}
         missing = [name for name, canvas in renders.items() if canvas is None]
-        if arguments.baseline in missing or arguments.run in missing:
+        if missing:
             print(f"skipping {view['image']}: no render from {', '.join(missing)}")
             continue
-        renders = {name: canvas for name, canvas in renders.items() if canvas is not None}
         image = view["image"].replace("/", "_").rsplit(".", 1)[0]
-        path = output_dir / f"{rank:02d}_{view['group']}_{view['kind']}_{image}.jpg"
-        compose_view(view, renders, arguments.run, arguments.baseline, font).save(path, quality=95)
-    print(f"Comparisons written to {output_dir}")
+        path = arguments.output_dir / f"{rank:02d}_{view['group']}_{view['kind']}_{view['run']}_{image}.jpg"
+        compose_view(view, renders, arguments.baseline.name, font).save(path, quality=95)
+    print(f"Comparisons written to {arguments.output_dir}")
 
 
 def known_fields(text):
@@ -212,11 +212,11 @@ def main(arguments=None):
     for name, function in (("select", select), ("compose", compose)):
         command = commands.add_parser(name)
         command.set_defaults(function=function)
-        command.add_argument("sweep_dir", type=Path)
-        command.add_argument("--run", default="S6_max_radius_8", help="the run the views are chosen for")
-        command.add_argument("--baseline", default="S0_baseline")
-    commands.choices["select"].add_argument("--count", type=int, default=3, help="views per tercile and kind")
-    commands.choices["compose"].add_argument("--runs", nargs="+", default=[], help="runs to show")
+        command.add_argument("output_dir", type=Path)
+        command.add_argument("--baseline", type=Path, required=True, help="the baseline run's directory")
+        command.add_argument("--runs", type=Path, nargs="+", required=True, help="run directories, named apart")
+    commands.choices["select"].add_argument("--workspace", type=Path, required=True)
+    commands.choices["select"].add_argument("--count", type=int, default=1, help="views per tercile, kind, and run")
     command = commands.add_parser("config")
     command.set_defaults(function=config)
     command.add_argument("source", type=Path)

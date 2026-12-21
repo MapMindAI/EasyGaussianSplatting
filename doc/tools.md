@@ -358,7 +358,7 @@ folder nor its parent, such as for the merged model of
 
 `mapping/benchmark/detail_split_mcmc_sweep.sh` trains, evaluates, and reports
 the [detail-aware splitting](detail_split_mcmc.md) experiments phase by phase;
-`detail_split_comparison.sh` renders a run's most improved, most worsened, and typical views side by side, for any sweep.
+`detail_split_comparison.sh` renders runs' most improved, most worsened, and typical views side by side, across sweeps.
 
 The [historical sweep configurations](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Parameter-Sweep)
 are documented in the wiki. To sweep on a remote GPU instead,
