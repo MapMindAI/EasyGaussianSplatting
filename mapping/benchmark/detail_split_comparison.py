@@ -7,7 +7,9 @@ nearest the tercile's median change, and prints their validation indices for
 --render_image_indices. `compose` puts each view's ground truth and every
 run's render (eval's <run>/renders_comparison/renders PNGs) in a row, with a
 zoomed crop of the window where the run's error improves most (a view it
-gains on) or worsens most (one it loses on) below them, into <sweep>/comparison/.
+gains on) or worsens most (one it loses on) below them, into <sweep>/comparison/. `config` writes a run's parameters
+without the fields this checkout does not know, such as another experiment's
+training settings, so any sweep's checkpoints can be rendered.
 """
 
 import argparse
@@ -15,8 +17,10 @@ import csv
 from pathlib import Path
 
 import numpy as np
+from google.protobuf import text_format
 from PIL import Image, ImageDraw, ImageFont
 
+from gsplat_server.parameters import load_default_parameters, parameters_to_text
 from mapping.backend.detail_split import VIEW_DEPTHS_NAME
 from mapping.benchmark.summarize_detail_split_mcmc import read_view_depths, view_groups
 from mapping.benchmark.summarize_gsplat_sweep import latest_step_file
@@ -141,10 +145,18 @@ def compose_view(view, renders, run, baseline, font):
     return sheet
 
 
+def view_depths_path(sweep_dir):
+    """The sweep's view depths, else a detail-split sweep's in the same workspace:
+    they depend on the workspace only."""
+    candidates = [*sorted(sweep_dir.glob(f"*/{VIEW_DEPTHS_NAME}")),
+                  *sorted(sweep_dir.parent.glob(f"detail_split_mcmc*/*/{VIEW_DEPTHS_NAME}"))]
+    if not candidates:
+        raise SystemExit(f"no {VIEW_DEPTHS_NAME} under {sweep_dir} or a detail_split_mcmc* sweep beside it")
+    return candidates[0]
+
+
 def select(arguments):
-    depths_path = next(iter(sorted(arguments.sweep_dir.glob(f"*/{VIEW_DEPTHS_NAME}"))), None)
-    if depths_path is None:
-        raise SystemExit(f"no {VIEW_DEPTHS_NAME} under {arguments.sweep_dir}")
+    depths_path = view_depths_path(arguments.sweep_dir)
     views = select_views(read_rows(arguments.sweep_dir / arguments.baseline / "stats"),
                          read_rows(arguments.sweep_dir / arguments.run / "stats"),
                          read_view_depths(depths_path), arguments.count)
@@ -173,6 +185,12 @@ def compose(arguments):
     print(f"Comparisons written to {output_dir}")
 
 
+def config(arguments):
+    parameters = load_default_parameters()
+    text_format.Merge(arguments.source.read_text(), parameters, allow_unknown_field=True)
+    arguments.destination.write_text(parameters_to_text(parameters))
+
+
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -184,6 +202,10 @@ def main(arguments=None):
         command.add_argument("--baseline", default="S0_baseline")
     commands.choices["select"].add_argument("--count", type=int, default=3, help="views per tercile and kind")
     commands.choices["compose"].add_argument("--runs", nargs="+", default=[], help="runs to show")
+    command = commands.add_parser("config")
+    command.set_defaults(function=config)
+    command.add_argument("source", type=Path)
+    command.add_argument("destination", type=Path)
     arguments = parser.parse_args(arguments)
     arguments.function(arguments)
 

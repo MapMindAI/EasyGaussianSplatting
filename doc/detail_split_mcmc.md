@@ -133,7 +133,7 @@ held-out views (test_every 64) and on every 8th view, by distance tercile and
 cube face, and averages each configuration's change over seeds. It also
 summarizes the splits and the cost.
 
-To see the change, `mapping/benchmark/detail_split_comparison.sh <sweep> [run] [count]`
+To see the change, `mapping/benchmark/detail_split_comparison.sh <sweep> [run] [baseline] [count]`
 picks, in each distance tercile of the held-out views, those where `run`
 (default `S6_max_radius_8`) gains most PSNR over `S0_baseline`, loses most,
 and changes nearest the tercile's median (3 each), renders them from every
@@ -141,4 +141,8 @@ seed-42 run's checkpoint into `<run>/renders_comparison/`, and writes one
 sheet per view to `<sweep>/comparison/`: ground truth and each run with its
 PSNR, then the window where the run's error improves most, or worsens most
 on a view it loses, zoomed. `comparison/views.csv`
-lists the views. A rendered run is skipped on the next call.
+lists the views. A rendered run is skipped on the next call. Any sweep of the
+workspace works, such as error-aware MCMC's with `E4_both_mix_0.5 E0_baseline`
+or observation-scale MCMC's with `D4_strength_2.0 D0_baseline`: the terciles
+come from a `detail_split_mcmc*` sweep beside it, and each run's parameters
+lose the fields this checkout does not know, which only training reads.

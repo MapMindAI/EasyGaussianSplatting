@@ -3,7 +3,8 @@ import pytest
 from PIL import Image
 
 from mapping.benchmark.detail_split_comparison import (
-    COMPARISON_NAME, RENDERS_NAME, VIEWS_NAME, crop_window, main, read_views, select_views)
+    COMPARISON_NAME, RENDERS_NAME, VIEWS_NAME, crop_window, main, read_views, select_views, view_depths_path)
+from gsplat_server.parameters import load_parameters
 
 IMAGES = [f"front/{index:06d}.jpg" for index in range(9)]
 DEPTHS = dict(zip(IMAGES, [1.0, 2, 3, 10, 11, 12, 20, 30, 40]))
@@ -67,3 +68,20 @@ def test_select_then_compose_writes_one_sheet_per_view(tmp_path, capsys):
     assert len(sheets) == 9
     # Ground truth and two runs, full views above the crops.
     assert Image.open(sheets[0]).width == 3 * 960
+
+
+def test_view_depths_come_from_a_detail_split_sweep_beside_the_sweep(tmp_path):
+    depths = tmp_path / "detail_split_mcmc" / "S0_baseline" / "detail_split_views.csv"
+    depths.parent.mkdir(parents=True)
+    depths.write_text("image,median_depth\n")
+    (tmp_path / "error_aware_mcmc" / "E0_baseline").mkdir(parents=True)
+    assert view_depths_path(tmp_path / "error_aware_mcmc") == depths
+    with pytest.raises(SystemExit):
+        view_depths_path(tmp_path / "detail_split_mcmc" / "S0_baseline")
+
+
+def test_config_drops_fields_this_checkout_does_not_know(tmp_path):
+    source, destination = tmp_path / "source.proto.txt", tmp_path / "destination.proto.txt"
+    source.write_text("cap_max: 123\nmcmc_error_enabled: true\nmcmc_error_mix: 0.5\n")
+    main(["config", str(source), str(destination)])
+    assert load_parameters(destination).cap_max == 123
