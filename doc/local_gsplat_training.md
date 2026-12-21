@@ -257,6 +257,51 @@ pinhole rasterization; `with_ut` and `with_eval3d` are unsupported. Final model
 size does not establish peak training memory.
 PPISP phases that freeze Gaussians skip pruning callbacks.
 
+## Detail-aware splitting in MCMC
+
+MCMC moves every dead Gaussian (opacity ≤ `min_opacity`) onto a live one drawn
+by opacity. With `mcmc_detail_split_enabled`, each refinement first gives part
+of those dead rows to splits: Gaussians whose training views show a mid-sized
+footprint with a high absolute screen-space gradient, preferring close views,
+are split in two along their longest axis. `cap_max`, addition, noise, and the
+relocation of the remaining dead rows are unchanged. It is off by default and
+on in `gsplat_train_large.proto.txt`.
+
+```text
+mcmc_detail_split_enabled: true
+mcmc_detail_split_fraction: 0.5      # share of each refinement's dead rows that splits take
+mcmc_detail_split_min_radius: 4      # pixels; R_min
+mcmc_detail_split_max_radius: 8      # pixels; R_max, 0 for uncapped
+mcmc_detail_split_close_weight: 1    # λ
+mcmc_detail_split_offset: 0.45       # d, in longest-axis scales
+```
+
+Every training step until `refine_stop_iter` sums, per Gaussian and camera it
+blended into, the absolute gradient of its projected centre `G`, its projected
+radius `R` in pixels, and keeps its largest observation scale
+`sqrt(fx·fy) / depth`. At each refinement, with `Ḡ` and `R̄` the means and `C`
+the log of the largest scale mapped from its 10th–90th percentile onto [0, 1]:
+
+```text
+S = Ḡ · max(0, min(R̄, R_max) − R_min) · (1 + λ·C)
+```
+
+The highest scores split into `fraction` of the dead rows, at most once each and
+only where the children stay above `min_opacity`; the sums then restart.
+Uncapped, the radius term chose large sky and background Gaussians and cost
+0.3 dB PSNR; `R_max` 8 ranks larger footprints by gradient alone.
+
+The [long-axis split](https://arxiv.org/abs/2508.12313) places the children at
+`μ ∓ d·σ·v` for the longest scale `σ` along axis `v`, with that scale
+`(1 − d)·σ`, the others × `sqrt(1 − d²)`, and opacity × 0.6. One child replaces
+the parent, the other takes a dead row; both start with empty Adam state.
+
+At 10M Gaussians on a 1k-panorama capture it improved held-out LPIPS by 0.023
+and SSIM by 0.009 at equal PSNR, resolving close-range texture
+([comparison](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Development---MCMC-Close-Range-Detail)).
+It needs one GPU and no `with_eval3d`, cannot be combined with significance
+pruning, and keeps four per-Gaussian sums resident: 480 MB at 30M Gaussians.
+
 ## Image and supervision settings
 
 A `data_factor` above 1 downscales record images as they load; from `images/`,

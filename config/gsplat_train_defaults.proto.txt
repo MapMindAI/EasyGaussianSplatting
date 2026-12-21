@@ -97,6 +97,13 @@ mcmc_prune_scoring_views: 32
 mcmc_prune_resolution: 256
 mcmc_prune_keep_cap_max: false
 
+# MCMC only: detail-aware long-axis splitting (doc/local_gsplat_training.md).
+mcmc_detail_split_enabled: false
+mcmc_detail_split_fraction: 0.5
+mcmc_detail_split_min_radius: 4
+mcmc_detail_split_max_radius: 8
+mcmc_detail_split_close_weight: 1
+mcmc_detail_split_offset: 0.45
 
 # Spherical-harmonic degree for view-dependent colour.
 sh_degree: 3
