@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Side-by-side renders of the detail-aware splitting benchmark (doc/detail_split_mcmc.md).
 
-`select` picks the held-out close views where a run gains most PSNR over the
-baseline and the far views where it loses most, and prints their validation
-indices for --render_image_indices. `compose` puts each view's ground truth
-and every run's render (eval's <run>/renders_comparison/renders PNGs) in a
-row, with a zoomed crop of the window where the run's error changes most
-below them, into <sweep>/comparison/.
+`select` picks, in each distance tercile of the held-out views, those where a
+run gains most PSNR over the baseline, those where it loses most, and those
+nearest the tercile's median change, and prints their validation indices for
+--render_image_indices. `compose` puts each view's ground truth and every
+run's render (eval's <run>/renders_comparison/renders PNGs) in a row, with a
+zoomed crop of the window where the run's error improves most (a view it
+gains on) or worsens most (one it loses on) below them, into <sweep>/comparison/.
 """
 
 import argparse
@@ -23,8 +24,8 @@ from mapping.benchmark.summarize_gsplat_sweep import latest_step_file
 COMPARISON_NAME = "comparison"
 VIEWS_NAME = "views.csv"
 RENDERS_NAME = "renders_comparison"
-# Close views show what the run gains; far views what it loses.
-GROUPS = (("close", -1), ("far", 1))
+GROUPS = ("close", "medium", "far")
+KINDS = ("gain", "loss", "typical")
 TILE_WIDTH = 960
 CROP_FRACTION = 1 / 6
 LABEL_SIZE = 28
@@ -40,19 +41,26 @@ def read_rows(stats_dir):
 
 
 def select_views(baseline_rows, run_rows, depths, count):
-    """[(group, image, index, baseline PSNR, run PSNR)]: the `count` close views with
-    the largest PSNR gain, then the `count` far views with the largest loss."""
+    """[(group, kind, image, index, baseline PSNR, run PSNR)]: in each tercile, the
+    `count` views with the largest PSNR gain, the largest loss, and the change
+    nearest the median, each view at most once."""
     if [row["image"] for row in baseline_rows] != [row["image"] for row in run_rows]:
         raise SystemExit("the baseline and the run were evaluated on different views")
     psnr = {row["image"]: (index, float(row["psnr"]), float(run_rows[index]["psnr"]))
             for index, row in enumerate(baseline_rows)}
     groups = view_groups(list(psnr), depths)
     views = []
-    for group, sign in GROUPS:
+    for group in GROUPS:
         members = next(images for label, images in groups.items() if label.startswith(group))
-        # sign -1 puts the largest gain first, 1 the largest loss.
-        ranked = sorted(members, key=lambda image: sign * (psnr[image][2] - psnr[image][1]))
-        views += [(group, image, *psnr[image]) for image in ranked[:count]]
+        change = {image: psnr[image][2] - psnr[image][1] for image in members}
+        median = float(np.median(list(change.values())))
+        orders = {"gain": lambda image: -change[image], "loss": lambda image: change[image],
+                  "typical": lambda image: abs(change[image] - median)}
+        chosen = set()
+        for kind in KINDS:
+            ranked = [image for image in sorted(members, key=orders[kind]) if image not in chosen][:count]
+            chosen.update(ranked)
+            views += [(group, kind, image, *psnr[image]) for image in ranked]
     return views
 
 
@@ -60,7 +68,7 @@ def write_views(path, views):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as stream:
         writer = csv.writer(stream)
-        writer.writerow(["group", "image", "index", "baseline_psnr", "run_psnr"])
+        writer.writerow(["group", "kind", "image", "index", "baseline_psnr", "run_psnr"])
         writer.writerows(views)
 
 
@@ -103,7 +111,7 @@ def labelled(image, text, font):
 def compose_view(view, renders, run, baseline, font):
     """One comparison image: full views on top, the zoomed window below."""
     ground_truth = renders[baseline][0]
-    sign = dict(GROUPS)[view["group"]]
+    sign = -1 if float(view["run_psnr"]) >= float(view["baseline_psnr"]) else 1
     size = max(8, round(min(ground_truth.shape[:2]) * CROP_FRACTION))
     top, left = crop_window(ground_truth, renders[baseline][1], renders[run][1], size, sign)
     images = [("ground truth", ground_truth)] + [(name, render) for name, (_, render) in renders.items()]
@@ -141,13 +149,16 @@ def select(arguments):
                          read_rows(arguments.sweep_dir / arguments.run / "stats"),
                          read_view_depths(depths_path), arguments.count)
     write_views(arguments.sweep_dir / COMPARISON_NAME / VIEWS_NAME, views)
-    print(",".join(str(view[2]) for view in views))
+    print(",".join(str(view[3]) for view in views))
 
 
 def compose(arguments):
     output_dir = arguments.sweep_dir / COMPARISON_NAME
     font = ImageFont.load_default(size=LABEL_SIZE)
     names = list(dict.fromkeys([arguments.baseline, *arguments.runs, arguments.run]))
+    # Sheets of an earlier selection would sit among this one's.
+    for stale in output_dir.glob("*.jpg"):
+        stale.unlink()
     for rank, view in enumerate(read_views(output_dir / VIEWS_NAME)):
         index = int(view["index"])
         renders = {name: read_canvas(arguments.sweep_dir / name, index) for name in names}
@@ -156,7 +167,8 @@ def compose(arguments):
             print(f"skipping {view['image']}: no render from {', '.join(missing)}")
             continue
         renders = {name: canvas for name, canvas in renders.items() if canvas is not None}
-        path = output_dir / f"{rank:02d}_{view['group']}_{view['image'].replace('/', '_').rsplit('.', 1)[0]}.jpg"
+        image = view["image"].replace("/", "_").rsplit(".", 1)[0]
+        path = output_dir / f"{rank:02d}_{view['group']}_{view['kind']}_{image}.jpg"
         compose_view(view, renders, arguments.run, arguments.baseline, font).save(path, quality=95)
     print(f"Comparisons written to {output_dir}")
 
@@ -170,7 +182,7 @@ def main(arguments=None):
         command.add_argument("sweep_dir", type=Path)
         command.add_argument("--run", default="S6_max_radius_8", help="the run the views are chosen for")
         command.add_argument("--baseline", default="S0_baseline")
-    commands.choices["select"].add_argument("--count", type=int, default=4, help="views per group")
+    commands.choices["select"].add_argument("--count", type=int, default=3, help="views per tercile and kind")
     commands.choices["compose"].add_argument("--runs", nargs="+", default=[], help="runs to show")
     arguments = parser.parse_args(arguments)
     arguments.function(arguments)

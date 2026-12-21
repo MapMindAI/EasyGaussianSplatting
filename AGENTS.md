@@ -29,7 +29,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── benchmark/                # Parameter sweeps and their Markdown report.
 │   │   ├── evaluate_sweep.sh     # Each run's checkpoint in a sweep or workspace evaluated with another test_every.
 │   │   ├── detail_split_mcmc_sweep.sh # Detail-aware splitting runs, evaluation, and report.
-│   │   ├── detail_split_comparison.sh # Its most improved close and most worsened far views, rendered.
+│   │   ├── detail_split_comparison.sh # Its most improved, most worsened, and typical views, rendered.
 │   │   ├── detail_split_comparison.py # Their selection and side-by-side sheets.
 │   │   ├── detail_split_comparison_test.py # Selection, crop window, and sheets.
 │   │   ├── summarize_detail_split_mcmc.py # That report: views by distance and face, splits, and cost.

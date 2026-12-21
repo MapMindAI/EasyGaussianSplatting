@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Render the held-out close views a detail-split run improves most and the far
-# views it worsens most, from every seed-42 run's checkpoint in a detail-split
-# sweep, and compose them side by side into <sweep>/comparison/
-# (doc/detail_split_mcmc.md). Runs where gsplat_train.sh does.
+# Render, in each distance tercile of the held-out views, those a detail-split
+# run improves most, worsens most, and changes typically, from every seed-42
+# run's checkpoint in a detail-split sweep, and compose them side by side into
+# <sweep>/comparison/ (doc/detail_split_mcmc.md). Runs where gsplat_train.sh does.
 #
 # Example: detail_split_comparison.sh /data/wuxi_chongansi_complete/detail_split_mcmc_cap_max_10000000
 set -euo pipefail
 
-USAGE="Usage: $0 <sweep_dir> [run, default S6_max_radius_8] [views per group, default 4] [workspace]"
+USAGE="Usage: $0 <sweep_dir> [run, default S6_max_radius_8] [views per tercile and kind, default 3] [workspace]"
 SWEEP_DIR="$(cd "${1:?${USAGE}}" && pwd)"
 RUN=${2:-S6_max_radius_8}
-COUNT=${3:-4}
+COUNT=${3:-3}
 WORKSPACE_PATH="$(cd "${4:-$(dirname "${SWEEP_DIR}")}" && pwd)"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
