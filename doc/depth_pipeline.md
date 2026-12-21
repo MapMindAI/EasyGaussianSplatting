@@ -25,6 +25,8 @@ same scene. Two frames link when they share at least 20 sparse points and 20%
 overlap, with a baseline of at least 0.05 map units, a rotation within 45° and
 parallax between 0.5° and 25°. Anchors are taken greedily by how many
 uncovered frames they reach. The `up` and `down` faces are not grouped.
+`SEQUENTIAL_GROUPS` in `mapping/vggt_omega/generate_depth.py` instead splits
+each face's frames, in order, evenly into runs of at most 12.
 
 ## 2. Prediction
 

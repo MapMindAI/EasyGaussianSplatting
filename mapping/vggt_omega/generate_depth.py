@@ -23,6 +23,8 @@ from mapping.vggt_omega.depth_estimator import DEFAULT_MODEL_PATH, VggtOmegaDept
 GROUP_SIZE = 12
 # Two views already give the model a baseline to triangulate.
 MINIMUM_GROUP_SIZE = 2
+# Group consecutive frames of each face instead of covisible ones.
+SEQUENTIAL_GROUPS = False
 # The one session runs one group at a time, so a second thread only reads and
 # filters while the first infers; more would queue on it.
 NUM_THREADS = 2
@@ -46,7 +48,8 @@ def main():
     parser.set_defaults(num_threads=NUM_THREADS)
     args = parse_depth_arguments(parser)
     fused = generate_depths(
-        args, lambda: VggtOmegaDepthEstimator(args.model), GROUP_SIZE, MINIMUM_GROUP_SIZE
+        args, lambda: VggtOmegaDepthEstimator(args.model), GROUP_SIZE, MINIMUM_GROUP_SIZE,
+        sequential=SEQUENTIAL_GROUPS,
     )
 
     if args.skip_point_cloud:

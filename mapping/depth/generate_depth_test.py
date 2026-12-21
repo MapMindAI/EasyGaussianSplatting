@@ -16,6 +16,7 @@ from mapping.depth.generate_depth import (
     observed_depths,
     pending_groups,
     sample_at,
+    sequential_groups,
 )
 
 
@@ -95,6 +96,20 @@ def test_depth_groups_link_cameras_viewing_the_same_points_and_skip_up_and_down(
     grouped = sorted(name for group in groups for name in group)
     assert set(grouped) == {f"front/{index:06d}.jpg" for index in range(4)}
     assert all(len(group) <= 3 for group in groups)
+    assert ungrouped == ["back/000000.jpg"]
+
+
+def test_sequential_groups_split_each_face_evenly_and_skip_up_and_down():
+    names = [f"front/{index:06d}.jpg" for index in range(7)] + [
+        "back/000000.jpg", "up/000000.jpg", "up/000001.jpg",
+    ]
+
+    groups, ungrouped = sequential_groups(reversed(names), 3, 2)
+
+    assert groups == [
+        [f"front/{index:06d}.jpg" for index in indices]
+        for indices in ((0, 1), (2, 3), (4, 5, 6))
+    ]
     assert ungrouped == ["back/000000.jpg"]
 
 
