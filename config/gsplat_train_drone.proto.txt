@@ -9,23 +9,25 @@
 
 
 # Number of optimization steps and evaluation/save schedule.
-iterations: 80000
+iterations: 50000
 # Hold out every test_every-th image for the final evaluation; raise it on large captures.
 test_every: 64
 # COLMAP image downsample factor used by the trainer.
 data_factor: 1
+# Weight of the mean-opacity penalty (gsplat opacity_reg).
+opacity_reg_weight: 0.01
+# Weight of the mean-scale penalty (gsplat scale_reg).
+scale_reg_weight: 0.01
 
-refine_stop_iter: 70000
-refine_every: 200
-reset_every: 6000
+# Last iteration at which densification runs.
+refine_stop_iter: 40000
 
 # Densification strategy: STRATEGY_DEFAULT or STRATEGY_MCMC.
 strategy: STRATEGY_MCMC
 # MCMC only: Gaussian count to converge to. Ignored by STRATEGY_DEFAULT.
-cap_max: 30000000
-# Relocate Gaussians at or below this opacity during refinement.
-min_opacity: 0.005
-mcmc_prune_keep_cap_max: true
+cap_max: 20000000
+# MCMC only: relocate Gaussians at or below this opacity during refinement.
+min_opacity: 0.01
 
 # Spherical-harmonic degree for view-dependent colour.
 sh_degree: 0
@@ -35,13 +37,11 @@ ssim_lambda: 0.5
 # Packed rasterization: less GPU memory, slightly slower.
 packed: false
 
-# Gaussian learning rates.
+# Gaussian learning rates. These match simple_trainer's defaults.
 # Positions are scaled by the scene size internally, so keep means_lr small.
 means_lr: 0.00016
 scales_lr: 0.005
-# 0.001 keeps MCMC relocation near 75k Gaussians per refinement; 0.005 with
-# min_opacity 0.01 relocated ~11M and scored 1.9 dB PSNR lower.
-opacities_lr: 0.001
+opacities_lr: 0.005
 quats_lr: 0.001
 
 # Generate masks before training when none are supplied.
@@ -49,11 +49,11 @@ quats_lr: 0.001
 mask_people: false
 mask_sky: false
 # Colour the splats are composited over, in [0, 1] per channel. Leave it out
-# and gsplat renders onto black instead. See doc/gsplat_server.md.
+# and gsplat renders onto black instead. See doc/local_gsplat_training.md.
 background_color { red: 1.0 green: 1.0 blue: 1.0 }
 
 # Predict depth with VGGT-Omega and supervise training on it, when the
-# upload carried no depths/ of its own. Off by default: it costs another pass
+# workspace holds no depths/ of its own. Off by default: it costs another pass
 # over the images and needs the depth model served alongside the others.
 run_depth: true
 # Weight of the depth term in the loss. 0.003 scored best in the depth weight

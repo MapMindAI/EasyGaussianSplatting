@@ -73,11 +73,11 @@ U²-Net when `mask_sky` is true, then trains a
 [gsplat](https://github.com/nerfstudio-project/gsplat) model from that cube-map
 reconstruction. Both flags default to false.
 Every training setting comes from the parameters file, whose
-schema is `gsplat_server/proto/gsplat.proto`. The container needs about 8 GiB of
+schema is `common/proto/gsplat.proto`. The container needs about 8 GiB of
 shared memory for gsplat's data-loader workers; below that they die mid-run with
 a bus error.
 
-The densification settings live in `gsplat_server/config/gsplat_train_defaults.proto.txt`, shared
+The densification settings live in `config/gsplat_train_defaults.proto.txt`, shared
 with the sweep so its baseline cannot drift from what ships; `mapping/train_gsplat_with_masks.py` only attaches the masks and passes every argument through to simple_trainer. The trained model lands in `data/pano_mapping/gsplat_output`.
 
 ## Masks
@@ -202,14 +202,14 @@ model's units before scaling, and under the training masks. Here those flags onl
 overlays, which show the depth that remains after filtering.
 `--debug-dir <directory>` writes a colourized depth overlay over every source
 image, preserving nested image paths and adding `_depth.png` to the filename.
-[gsplat_server.md](gsplat_server.md#depth-supervision) covers the file format
+[local_gsplat_training.md](local_gsplat_training.md#depth-supervision) covers the file format
 and the limits of the depth term.
 
 ### VGGT-Omega instead of DA3
 
 `mapping/vggt_omega/generate_depth.py` is the same stage with VGGT-Omega in
 place of DA3, run locally through ONNX Runtime rather than on Triton, and is
-what the server's `run_depth` uses. The weights are not public: place the
+what `run_depth` uses. The weights are not public: place the
 export at `models/vggt_omega_416.onnx` (with its `.onnx.data`), or pass
 `--model`. Groups hold up to 12 views, though the export's `.json` lists
 10 as its maximum. Inputs are a fixed 416x416; images are resized to that,
@@ -220,7 +220,7 @@ filtered as above with the masks in `--mask-dir`, lifted pixel by pixel through
 the COLMAP intrinsics and poses, coloured from the image, and averaged per voxel, with torch on the GPU when
 there is one. `--voxel-factor` (0.001) sets the voxel edge as a fraction of the
 scene scale, the largest camera distance from the cameras' mean, as gsplat
-measures it; the server and training scripts pass the parameters file's
+measures it; the training scripts pass the parameters file's
 `depth_voxel_factor` and `depth_min_confidence`. The settings it was built
 with are kept in `depth_points.json`; changing any of them rebuilds the cloud.
 `--skip-point-cloud` writes the depths only. It takes the flags above except
@@ -261,10 +261,10 @@ depth_lambda_begin: 0.003
 ```
 
 Calling `mapping/train_gsplat_with_masks.py` directly does not generate masks
-or depth. The server, `scripts/gsplat_train.sh`, and
+or depth. `scripts/gsplat_train.sh` and
 `scripts/gsplat_train_blocks.sh` honor `mask_people`, `mask_sky`, and
 `run_depth`; the pipeline script honors the two mask flags (see
-[gsplat_server.md](gsplat_server.md#submitting-a-model)).
+[local_gsplat_training.md](local_gsplat_training.md#masks)).
 
 ## TSDF mesh from a Gaussian Splat
 
@@ -357,15 +357,7 @@ folder nor its parent, such as for the merged model of
 `scripts/gsplat_train_blocks.sh`.
 
 The [historical sweep configurations](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Parameter-Sweep)
-are documented in the wiki. To sweep on a remote GPU instead,
-`mapping/benchmark/gsplat_server_sweep.py` submits the same files to a training
-server (see `doc/gsplat_server.md`):
-
-```
-python3 mapping/benchmark/gsplat_server_sweep.py data/panorama \
-  --server host:50051 --configurations path/to/configurations \
-  --results data/panorama/sweep_windows
-```
+are documented in the wiki.
 
 The report is generated output and is not tracked: it links
 to point clouds and thumbnails under `data/`, so regenerate it rather than

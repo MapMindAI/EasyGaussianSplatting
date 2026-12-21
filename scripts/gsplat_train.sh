@@ -4,7 +4,7 @@
 # Usage: scripts/gsplat_train.sh <workspace> [parameters.proto.txt] [result_dir] [field=value...] [trainer flags...]
 #
 # The workspace holds images/ and sparse/0/. The parameters file is layered over
-# gsplat_server/config/gsplat_train_defaults.proto.txt, and each field=value
+# config/gsplat_train_defaults.proto.txt, and each field=value
 # argument (text-format value, e.g. iterations=7000 or strategy=STRATEGY_DEFAULT)
 # replaces that field, wherever it appears in the arguments; mask_people and mask_sky
 # generate masks before training, then run_depth generates VGGT-Omega depths for
@@ -37,7 +37,7 @@ if [[ ${#POSITIONALS[@]} -gt 3 ]]; then
 fi
 set -- "${POSITIONALS[@]}"
 WORKSPACE_PATH=${1:?usage: $0 <workspace> [parameters.proto.txt] [result_dir] [field=value...] [trainer flags...]}
-PARAMETERS_PATH=${2:-gsplat_server/config/gsplat_train_drone.proto.txt}
+PARAMETERS_PATH=${2:-config/gsplat_train_drone.proto.txt}
 RESULT_DIR=${3:-${WORKSPACE_PATH}/gsplat_output_$(date +%Y%m%d_%H%M%S)}
 echo "Training output: ${RESULT_DIR}"
 echo "Parameters: ${PARAMETERS_PATH}"
@@ -53,7 +53,7 @@ export PYTHONPATH="$PWD"
 export PYTORCH_ALLOC_CONF=expandable_segments:True
 
 mkdir -p "${RESULT_DIR}"
-python3 -c 'import sys; from gsplat_server.parameters import apply_overrides, load_parameters, parameters_to_complete_text
+python3 -c 'import sys; from common.parameters import apply_overrides, load_parameters, parameters_to_complete_text
 sys.stdout.write(parameters_to_complete_text(apply_overrides(load_parameters(sys.argv[1]), sys.argv[2:])))' \
   "${PARAMETERS_PATH}" "${OVERRIDES[@]}" > "${RESULT_DIR}/cfg.proto.txt"
 # Every later stage reads the resolved parameters, overrides included.

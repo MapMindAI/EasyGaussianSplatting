@@ -258,7 +258,7 @@ def write_depth_point_cloud(model_dir, depth_dir, output_path, voxel_factor, mas
         supervised_depth,
         training_masks,
     )
-    from mapping.file_listing import files_under
+    from common.file_listing import files_under
 
     reconstruction = pycolmap.Reconstruction(model_dir / "sparse" / "0")
     poses = {}

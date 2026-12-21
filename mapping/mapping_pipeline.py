@@ -14,6 +14,7 @@ the pair-selection knobs.
 from __future__ import annotations
 
 import argparse
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +30,7 @@ from .triton.clients import (
     LocalFeatureExtractor,
 )
 from . import gps
+from .image_records import RECORDS_DIRECTORY, ImageRecords, image_record_path, point_colors
 from .panorama_database import (
     DEFAULT_FACES,
     FACE_AXES,
@@ -119,14 +121,17 @@ def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
     workspace_path = Path(workspace_path)
     sparse_dir = workspace_path / "sparse"
     sparse_dir.mkdir(parents=True, exist_ok=True)
-    reconstructions = pycolmap.global_mapping(
-        workspace_path / "database.db",
-        workspace_path / "images",
-        sparse_dir,
-        build_global_mapper_options(),
-    )
+    # The faces live in records, which point_colors reads; pycolmap requires an
+    # existing image directory, so COLMAP gets an empty one and warns per image.
+    with tempfile.TemporaryDirectory() as no_images:
+        reconstructions = pycolmap.global_mapping(
+            workspace_path / "database.db", no_images, sparse_dir, build_global_mapper_options()
+        )
     if not reconstructions:
         raise RuntimeError("Global mapping produced no reconstruction")
+    with ImageRecords(workspace_path / RECORDS_DIRECTORY) as records:
+        for model in reconstructions.values():
+            point_colors(model, records)
     for index, model in sorted(reconstructions.items()):
         align_up_axis(model)
         if track is not None:
@@ -199,20 +204,29 @@ def source_frame_fixes(workspace_path, video):
     return source, gps.sampled_fixes(video, fixes)
 
 
-def image_or_source_frame_fixes(workspace_path, video):
-    """The video's reference-face EXIF fixes by frame index, else its SRT or
+def merged_frame_fixes(video_fixes):
+    """Every video's fixes by frame index, from source_frame_fixes results."""
+    return {
+        frame_index: fix
+        for found in video_fixes if found is not None
+        for frame_index, fix in found[1].items()
+    }
+
+
+def record_or_source_frame_fixes(workspace_path, video):
+    """The video's reference-face record fixes by frame index, else its SRT or
     LRV's, with their source; None without any."""
-    reference_directory = workspace_path / "images" / REFERENCE_FACE
-    fixes = gps.read_image_fixes(
-        reference_directory, video.start_frame_index, video.stop_frame_index,
+    reference_record = image_record_path(workspace_path / RECORDS_DIRECTORY, REFERENCE_FACE)
+    fixes = gps.read_record_fixes(
+        reference_record, video.start_frame_index, video.stop_frame_index,
         video.seconds_per_frame,
     )
-    return (reference_directory, fixes) if fixes else source_frame_fixes(workspace_path, video)
+    return (reference_record, fixes) if fixes else source_frame_fixes(workspace_path, video)
 
 
 def read_capture_tracks(workspace_path, videos):
     return capture_tracks(
-        videos, [image_or_source_frame_fixes(workspace_path, video) for video in videos]
+        videos, [record_or_source_frame_fixes(workspace_path, video) for video in videos]
     )
 
 
@@ -285,13 +299,10 @@ def run_database_stage(workspace_path, frame_rate, face_size, faces):
     videos = sampled_videos(video_paths, frame_rate)
     # Read once, for both the faces' EXIF and the position priors.
     video_fixes = [source_frame_fixes(workspace_path, video) for video in videos]
-    frame_fixes = {
-        frame_index: fix
-        for found in video_fixes if found is not None
-        for frame_index, fix in found[1].items()
-    }
     logging.info(f"Stage 1/4: cube-map database from {len(video_paths)} videos")
-    build_database(video_paths, workspace_path, frame_rate, face_size, faces, frame_fixes)
+    build_database(
+        video_paths, workspace_path, frame_rate, face_size, faces, merged_frame_fixes(video_fixes)
+    )
     database_path = workspace_path / "database.db"
     with pycolmap.Database.open(database_path) as database:
         if database.num_pose_priors():
@@ -318,8 +329,8 @@ def run_extraction_stage(workspace_path, triton_url, keypoint_threshold, num_thr
 
 
 def run_mapping_stage(workspace_path, frame_rate):
-    # The GPS the database stage wrote to the faces, read without touching the
-    # database.
+    # The GPS the database stage wrote to the face records, read without
+    # touching the database.
     videos = sampled_videos(discover_required_videos(workspace_path), frame_rate)
     logging.info("Reading GPS tracks")
     track = read_capture_tracks(workspace_path, videos)

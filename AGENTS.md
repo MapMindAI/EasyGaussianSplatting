@@ -11,20 +11,24 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── requirements-test.txt     # Test-only dependencies.
 │   └── docker/
 │       ├── dev.dockerfile        # COLMAP, Insta360 SDK, ExifTool, FFmpeg, and gsplat.
-│       ├── jetson.dockerfile     # arm64 image: JetPack 6 CUDA and gsplat.
 │       └── installers/           # Docker image installation scripts.
-├── data/                         # Local datasets and captures; not repo-managed (see §5).
-├── doc/                          # Pipeline, tooling, and server guides.
-├── gsplat_server/                # gRPC training server (see doc/gsplat_server.md).
-│   ├── server.py                 # gRPC service and job queue.
-│   ├── server_test.py            # Job store, uploads, and service preconditions.
-│   ├── serve.sh                  # Container: start the service.
-│   ├── run_server.sh             # Host: start the service via Docker.
-│   ├── client.py                 # Command-line client.
+├── common/                       # Shared by mapping and training: protos, records, parameters, and utilities.
+│   ├── proto/                    # Every proto, build.sh, and the generated bindings.
+│   │   ├── build.sh              # Generates the gitignored *_pb2*.py bindings.
+│   │   ├── gsplat.proto          # JobParameters, the training parameters.
+│   │   └── record.proto          # Image, Depth, Segmentation, and the record index.
+│   ├── record/                   # Per-face records of image, depth, and mask protos with an index.
+│   │   ├── recorder.py           # Record writer and random-access reader.
+│   │   └── recorder_test.py      # Round trips, empty messages, and interrupted writes.
 │   ├── parameters.py             # JobParameters text-protobuf helpers.
 │   ├── parameters_test.py        # Defaults layering and round trips.
-│   ├── proto/                    # gsplat.proto and its generated bindings.
-│   └── config/                   # Shipped JobParameters defaults.
+│   ├── file_listing.py           # Files under a directory without a request per file.
+│   ├── file_listing_test.py      # Nested files, symlinked folders, and a missing directory.
+│   ├── onnx_session.py           # ONNX Runtime sessions on CUDA, else the CPU; ImageNet normalization.
+│   └── progress.py               # Thread pool with a progress bar.
+├── config/                       # Shipped JobParameters defaults (*.proto.txt).
+├── data/                         # Local datasets and captures; not repo-managed (see §5).
+├── doc/                          # Pipeline, tooling, and training guides.
 ├── mapping/
 │   ├── benchmark/                # Parameter sweeps and their Markdown report.
 │   │   ├── evaluate_sweep.sh     # Each run's checkpoint in a sweep or workspace evaluated with another test_every.
@@ -39,15 +43,14 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── matching.py           # Pair selection and LightGlue matching.
 │   │   ├── matching_test.py      # Pair selection within one video.
 │   │   ├── segment_people.py     # Person and sky masks for the training images.
-│   │   ├── segment_people_test.py # Mask helpers and the sky toggle.
-│   │   └── progress.py           # Thread pool with a progress bar.
+│   │   └── segment_people_test.py # Mask helpers and the sky toggle.
 │   ├── depth/                    # Depth supervision; grouping and scale ported from ArSession.
 │   │   ├── covisibility_groups.py # Groups of frames viewing the same scene.
 │   │   ├── covisibility_groups_test.py # Links and greedy group selection.
 │   │   ├── cross_view_fusion.py  # Each depth checked and averaged against its covisible neighbours'.
 │   │   ├── cross_view_fusion_test.py # Neighbours, fusion order, and the check.
 │   │   ├── depth_maps.py         # Depth files: full model output, filtered on load into one point per map pixel.
-│   │   ├── depth_maps_test.py    # Round trips, discontinuities, filtering, masks, and pixel-centre points.
+│   │   ├── depth_maps_test.py    # Round trips, record messages, discontinuities, filtering, masks, and pixel-centre points.
 │   │   ├── generate_depth.py     # Shared depth stage, and its Triton DA3 entrypoint.
 │   │   ├── generate_depth_test.py # Grouping inputs, sampling, and observations.
 │   │   ├── point_cloud.py        # Written depths merged into gsplat's initial cloud.
@@ -87,17 +90,21 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── merge_test.py         # Ownership, frames, and checkpoints.
 │   │   ├── stitching.py          # Overlap stitching for the merge; not implemented yet.
 │   │   └── stitching_test.py     # The pass-through until stitching lands.
+│   ├── conftest.py               # Stub for triton.clients, whose submodule CI lacks.
 │   ├── mapping_pipeline.py       # The four mapping stages end to end.
+│   ├── export_records.py         # Registered cube faces rendered again into per-face image records.
+│   ├── export_records_test.py    # The sampling check.
+│   ├── image_records.py          # A workspace's per-face image records, and point colors from them.
+│   ├── image_records_test.py     # Point colors averaged over observations.
+│   ├── images_to_records.py      # An older workspace's image files converted into image records.
+│   ├── images_to_records_test.py # JPEG bytes, GPS, and focal length carried over.
 │   ├── image_selection.py        # Images training leaves out: sparse coverage, repeated views.
 │   ├── image_selection_test.py   # Coverage, redundant views, and the dataset filter.
-│   ├── onnx_session.py           # ONNX Runtime sessions on CUDA, else the CPU; ImageNet normalization.
-│   ├── file_listing.py           # Files under a directory without a request per file.
-│   ├── file_listing_test.py      # Nested files, symlinked folders, and a missing directory.
 │   ├── gps.py                    # Capture GPS as face EXIF, UTM priors, and map alignment.
 │   ├── gps_test.py               # Track parsing, the fit, and the alignment.
 │   ├── mapping_pipeline_test.py  # Gravity levelling of the solved map.
-│   ├── panorama_database.py      # Panorama video to a cube-map rig database.
-│   ├── panorama_database_test.py # Image counts, FFmpeg decode commands, and face orientation.
+│   ├── panorama_database.py      # Panorama video to cube-face records and a rig database.
+│   ├── panorama_database_test.py # Image counts, decode commands, records, the database, and face orientation.
 │   └── train_gsplat_with_masks.py # simple_trainer entrypoint; reads JobParameters.
 ├── scripts/
 │   ├── run_pipeline.sh           # Host: the whole pipeline in one `docker run`.
@@ -116,7 +123,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │       └── gsplat_depth.sh       # Container: VGGT-Omega depths when run_depth is set.
 ├── third_party/
 │   ├── gsplat/                   # gsplat submodule the training stage uses.
-│   ├── colmap/                   # COLMAP source the Jetson image builds from.
+│   ├── colmap/                   # COLMAP source; no longer built by any image.
 │   └── EasyTensorRT/             # Triton server and clients for the features.
 ├── conftest.py                   # Puts the repo root on sys.path for the tests.
 ├── LICENSE                       # Apache 2.0, as gsplat.
@@ -132,7 +139,7 @@ Run tests in the CI Docker environment, not the host Python:
 ```bash
 docker run --rm -v "$PWD":/workspace -w /workspace python:3.11-slim bash -c '
     pip install -r artifacts/requirements-test.txt
-    bash gsplat_server/proto/build.sh
+    bash common/proto/build.sh
     pytest -q'
 ```
 

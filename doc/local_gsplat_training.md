@@ -56,7 +56,7 @@ docker run -it --rm --gpus all --shm-size=8g \
     export PYTHONPATH="$PWD"
     export PYTORCH_ALLOC_CONF=expandable_segments:True
     python3 mapping/train_gsplat_with_masks.py default \
-      --job_parameters gsplat_server/config/gsplat_train_defaults.proto.txt \
+      --job_parameters config/gsplat_train_defaults.proto.txt \
       --data_dir "'"${WORKSPACE_PATH}"'" \
       --save_ply \
       --antialiased \
@@ -97,7 +97,7 @@ the image locally.
 ## Parameters
 
 `--job_parameters` takes a text-format `JobParameters` file. It is layered
-over `gsplat_server/config/gsplat_train_defaults.proto.txt`, so a custom file
+over `config/gsplat_train_defaults.proto.txt`, so a custom file
 only needs the values it changes:
 
 ```text
@@ -110,7 +110,7 @@ sh_degree: 0
 single fields of its parameters file, with values in text format:
 
 ```bash
-scripts/gsplat_train.sh <workspace> gsplat_server/config/gsplat_train_drone.proto.txt \
+scripts/gsplat_train.sh <workspace> config/gsplat_train_drone.proto.txt \
   iterations=7000 strategy=STRATEGY_DEFAULT mcmc_prune_every=0
 ```
 
@@ -119,6 +119,67 @@ Arguments from the first `--flag` on, `field=value` aside, go to the trainer:
 ```bash
 scripts/gsplat_train.sh <workspace> iterations=50000 --cache_images
 ```
+
+The exported point cloud is in the workspace's `sparse/` frame: gsplat
+normalizes world space for training (rotate, recenter, rescale), and export
+reverses that similarity. So a point cloud overlays the COLMAP model it was
+trained from, and `local_to_world.json` still takes it to UTM. Export also drops
+any Gaussian with a non-finite value or an axis wider than the largest half
+float (65504), which half-float viewers such as the Unity plugin reject.
+
+For the Wixi Chongansi drone scene, use `config/gsplat_train_drone.proto.txt`;
+its `opacity_reg_weight` and `scale_reg_weight` of 0.003 produced the best PSNR
+and SSIM in the
+[scene benchmark](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Wixi-Chongansi-Drone-Scene).
+
+The defaults are `STRATEGY_MCMC` at 900k Gaussians, which measured best on
+`data/panorama`. `STRATEGY_MCMC` holds the count at `cap_max`, so it is how to
+ask for a specific budget on a given GPU; quality saturated around 900k there,
+and 1.5M and 2M were no better. With MCMC, `min_opacity` relocates Gaussians at
+or below the threshold during refinement; it does not reduce their count.
+
+`STRATEGY_DEFAULT` instead grows the count from the image-plane gradient, shaped
+by `grow_grad2d`, `prune_opa`, `reset_every` and `absgrad`. `prune_opa` also
+sets the opacity reset floor (gsplat resets to `prune_opa * 2`), so lowering it
+does not simply prune less: combined with `reset_every` it can collapse a model
+to a few thousand Gaussians. See [gsplat_parameter_sweep.md](gsplat_parameter_sweep.md)
+for measured comparisons.
+
+The Gaussian learning rates match `simple_trainer`, except `opacities_lr` 0.005
+with `min_opacity` 0.01 and `opacity_reg_weight` 0.01, the best cell of the
+[opacity grid sweep](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Opacity-Grid-Sweep).
+`gsplat_train_large.proto.txt` lowers them to 0.001 and 0.005: at 30M Gaussians
+the higher rate kept relocating a third of them and cost 1.9 dB PSNR. Override
+them as `means_lr`, `scales_lr`, `opacities_lr`, `quats_lr`, `sh0_lr` or
+`shN_lr`; `pose_opt_lr` applies when `pose_opt` is true.
+
+Every `test_every`-th image (default 8) is held out of training and rendered,
+scored and saved once at the end; raise it on large captures, e.g.
+`test_every: 64`.
+
+`stop_regularization_after_refinement: true` drops the opacity and scale terms
+from `refine_stop_iter` on. With MCMC nothing relocates after that step, so the
+opacity term only dims every Gaussian; position noise still runs.
+
+`anisotropy_reg_weight` adds [PhysGaussian](https://arxiv.org/abs/2311.12198)'s
+penalty on needle-like Gaussians, every 10 steps:
+`anisotropy_reg_weight · mean(max(s_max / s_min − max_scale_ratio, 0))`.
+It is off at 0; PhysGaussian uses 0.1 and a ratio of 5:
+
+```text
+anisotropy_reg_weight: 0.1
+max_scale_ratio: 5
+```
+
+It stays off by default: in the
+[anisotropy weight sweep](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Anisotropy-Weight-Sweep)
+every weight costs 0.1–0.3 dB PSNR, since the needles draw reflections and thin
+edges. Where Gaussian shape matters more, 0.01–0.03 costs least.
+
+Renamed fields keep their numbers: `run_segmentation` is now `mask_people`
+(20), `depth_lambda` is `depth_lambda_begin` (24), and `floater_reg_weight` is
+`opacity_reg_weight` (3); add `scale_reg_weight` with its old value to keep a
+run's behaviour.
 
 `--cache_images` loads every training image into host RAM once instead of on
 every step (H × W × 3 bytes each), with its training mask when masking is on
@@ -200,3 +261,81 @@ existing `<workspace>/depths/*.npz` files for depth supervision. It logs generat
 minus sparse-COLMAP-depth statistics for samples within two pixels of each
 sparse point. A `--ckpt` evaluation skips the depth seed and depth files, and
 `gsplat_train.sh` skips the depth stage for it.
+
+## Masks
+
+`mask_people` and `mask_sky` generate masks before training when the workspace
+has no `masks/`:
+
+```text
+mask_people: true
+mask_sky: true
+```
+
+`mask_people` runs torchvision's COCO-trained Mask R-CNN; `mask_sky` runs the
+U²-Net sky model at `models/skyseg.onnx` (see [tools.md](tools.md#sky-segmentation)).
+Both default to false; enabling both combines their masks. An existing `masks/`
+always wins over segmentation, but training and the depth cloud ignore it
+unless one of the two is set.
+
+## Depth supervision
+
+`run_depth: true` predicts depth for the training images with VGGT-Omega, seeds
+the Gaussians from the sparse SfM points plus the merged depth cloud
+(`depth_points.ply`), and adds gsplat's depth term to the loss, weighted by
+`depth_lambda_begin`; `depth_lambda_begin: 0` keeps the initialization without
+the term. A positive `depth_lambda_final` decreases the weight linearly to it
+at `refine_stop_iter`, then holds it; HY-World's trainer goes from 0.2 to 0.01.
+`depth_voxel_factor` sets the cloud's voxel edge as a fraction of the scene
+scale, and `depth_min_confidence` the confidence floor both the cloud and the
+depth term keep:
+
+```text
+run_depth: true
+depth_lambda_begin: 0.003
+depth_voxel_factor: 0.001
+depth_min_confidence: 0.5
+```
+
+It runs after segmentation and before training, writing `depths/` into the
+workspace; existing depth files are kept, so only images without one are
+predicted. `mapping/vggt_omega/generate_depth.py` groups up to 12 images that
+view the same part of the scene and runs `models/vggt_omega_416.onnx` on the
+local GPU (see [tools.md](tools.md#vggt-omega-instead-of-da3));
+[depth_pipeline.md](depth_pipeline.md) covers every step from prediction to the
+loss.
+
+Each group is reconstructed in its own arbitrary scale, so its depth is fitted
+to the COLMAP points its images observe, and to the COLMAP camera baselines,
+before anything is written. A group with neither enough sparse points nor
+consistent cameras is skipped rather than written at a guessed scale, and an
+image left without depth trains without a depth term.
+
+`depths/` holds one `<image_name>.npz` per image: the model's full, unfiltered
+416x416 depth and confidence, with the group's scale, fused with its covisible
+neighbours' (`mapping/depth/depth_maps.py`, [cross_view_fusion.md](cross_view_fusion.md)).
+The trainer filters it by `depth_min_confidence` and the image's mask,
+supervises each kept map pixel at its centre in the image as loaded, and
+converts depth into gsplat's normalized world.
+
+Three limits. gsplat's depth term is an L1 on inverse depth, so near-field
+error dominates and far geometry is barely constrained; pixels no Gaussian
+covers yet are left out of it. The term is not masked by gsplat, so depth
+supervision is confined to masked-in pixels here instead, when masks exist by
+the time depth runs. And depth is predicted on the images as they are, so a
+distorted camera would be supervised against the raw image; the cube-map rig
+registers `PINHOLE`, so this does not arise today.
+
+## Background colour
+
+`background_color` is what the splats are composited over, so whatever no
+Gaussian covers -- the masked sky above all -- renders as that colour instead of
+black:
+
+```text
+background_color { red: 0.53 green: 0.71 blue: 0.92 }
+```
+
+Channels are in `[0, 1]`. It reaches the rasterizer for every render, so it
+shapes the trained model; the exported PLY carries Gaussians, not a background,
+so a viewer still paints its own.

@@ -1,4 +1,4 @@
-from mapping.file_listing import files_under
+from common.file_listing import files_under
 
 
 def test_files_under_lists_nested_files_through_symlinked_folders(tmp_path):

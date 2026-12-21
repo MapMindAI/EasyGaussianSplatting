@@ -5,7 +5,7 @@
 #                                      [--output-dir DIR] [--evaluate-every N]
 #
 # Generates masks and depths enabled by the parameters (default
-# gsplat_server/config/gsplat_train_block.proto.txt), then partitions sparse/0
+# config/gsplat_train_block.proto.txt), then partitions sparse/0
 # into tree blocks of at most --max-images training images (default 4000) and
 # writes one workspace per block, holding the poses of its images and the SfM
 # points they observe. Each block is then trained in turn by gsplat_train.sh
@@ -26,7 +26,7 @@ USAGE="usage: $0 <workspace> [--max-images N] [--parameters block.proto.txt] [--
 WORKSPACE_PATH=${1:?${USAGE}}
 shift
 MAX_IMAGES=4000
-BLOCK_PARAMETERS=gsplat_server/config/gsplat_train_block.proto.txt
+BLOCK_PARAMETERS=config/gsplat_train_block.proto.txt
 OUTPUT_DIR=${WORKSPACE_PATH}/block_training_$(date +%Y%m%d_%H%M%S)
 EVALUATE_EVERY=8
 while [ $# -gt 0 ]; do
@@ -71,7 +71,7 @@ source scripts/gsplat/gsplat_runs.sh
 export PYTHONPATH="$PWD"
 
 # The scene's test images, held out of every block.
-TEST_EVERY=$(python3 -c 'import sys; from gsplat_server.parameters import load_parameters
+TEST_EVERY=$(python3 -c 'import sys; from common.parameters import load_parameters
 print(load_parameters(sys.argv[1]).test_every)' "${BLOCK_PARAMETERS}")
 log "Held-out test images: every ${TEST_EVERY}th"
 

@@ -9,7 +9,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # Usage: start_sweep <sweep_name> <workspace> [parameters.proto.txt]
 start_sweep() {
   WORKSPACE_PATH="$(cd "$2" && pwd)"
-  PARAMETERS_FILE="$(realpath "${3:-${REPO_ROOT}/gsplat_server/config/gsplat_train_defaults.proto.txt}")"
+  PARAMETERS_FILE="$(realpath "${3:-${REPO_ROOT}/config/gsplat_train_defaults.proto.txt}")"
   SWEEP_DIR="${WORKSPACE_PATH}/$1"
   mkdir -p "${SWEEP_DIR}"
   SWEEP_RUN_INDEX=0

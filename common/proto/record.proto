@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package record;
+
+// One record's .index file: where each message sits in its .data file.
+message RecordIndex {
+  repeated RecordEntry entries = 1;
+}
+
+message RecordEntry {
+  // The image's database name, e.g. "front/000123.jpg".
+  string name = 1;
+  uint64 offset = 2;
+  uint64 size = 3;
+}
+
+message GpsFix {
+  double latitude = 1;
+  double longitude = 2;
+  double altitude = 3;
+}
+
+message Image {
+  bytes jpeg = 1;
+  GpsFix gps = 2;
+  optional double focal_length_pixels = 3;
+}
+
+// mapping/depth/depth_maps.py's DepthMap. An image without depth has no entry.
+message Depth {
+  uint32 width = 1;
+  uint32 height = 2;
+  // Row-major little-endian float16, in the input model's frame.
+  bytes depth = 3;
+  // Row-major uint8 counts of depth_maps.CONFIDENCE_STEP.
+  bytes confidence = 4;
+  double scale = 5;
+}
+
+message Segmentation {
+  // Single-channel PNG training mask: 255 where training looks, 0 where masked.
+  bytes mask_png = 1;
+}

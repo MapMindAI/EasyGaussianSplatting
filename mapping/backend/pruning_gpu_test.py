@@ -9,7 +9,7 @@ import pytest
 torch = pytest.importorskip("torch")
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA gsplat")
 
-from gsplat_server.parameters import load_default_parameters
+from common.parameters import load_default_parameters
 from mapping.backend import pruning
 
 

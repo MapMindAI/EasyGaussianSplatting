@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from mapping.onnx_session import IMAGENET_MEAN, IMAGENET_STD
+from common.onnx_session import IMAGENET_MEAN, IMAGENET_STD
 from mapping.triton import onnx_models
 from mapping.triton.onnx_models import SuperPoint, salad_input
 

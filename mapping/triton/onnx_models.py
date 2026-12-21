@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 from pycolmap import logging
 
-from mapping.onnx_session import IMAGENET_MEAN, IMAGENET_STD, onnx_session
+from common.onnx_session import IMAGENET_MEAN, IMAGENET_STD, onnx_session
 
 MODEL_REPOSITORY_DIR = (
     Path(__file__).resolve().parents[2] / "third_party" / "EasyTensorRT" / "model_repository"

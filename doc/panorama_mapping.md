@@ -14,9 +14,12 @@ and solves the scene with global SfM (GLOMAP):
    FFmpeg decodes the video on NVDEC when the GPU supports it, keeping frames on
    the GPU until the unsampled ones are dropped; an 8K HEVC video decodes about
    ten times faster than on the CPU, which it falls back to otherwise.
-   Each face's EXIF records an 18 mm focal length in 35 mm format, the
-   90-degree FOV, so other tools read the same intrinsics.
-2. **Feature extraction** — SuperPoint keypoints and descriptors into the
+   No image files are written: each face goes into one record per cube face,
+   `records/images/<face>.{data,index}` (`common/record/recorder.py`), as a
+   `record.Image` holding its JPEG, its focal length in pixels, and its GPS fix
+   when the video has one. The database lists the faces FFmpeg actually
+   decoded, which a video's frame count only estimates.
+2. **Feature extraction** — decoded from the records, SuperPoint keypoints and descriptors into the
    database's own tables, one SALAD place-recognition descriptor per image into
    a `global_features.npz` sidecar, which COLMAP's schema has nowhere to put.
    COLMAP types its descriptors table `uint8`, so the float descriptors are
@@ -117,9 +120,10 @@ size are kept), then runs the mapping on the workspace, on Triton when
 scripts/run_panorama_mapping.sh data/pano_mapping 4000x2000 --frame-rate 1
 ```
 
-The workspace ends up holding `images/<face>/`, `database.db`,
-`global_features.npz`, `sparse/0/`, and `excluded_images.txt`, which is what
-gsplat trains on.
+The workspace ends up holding `records/`, `database.db`,
+`global_features.npz`, `sparse/0/`, and `excluded_images.txt`; point colours
+come from the records. Segmentation, depth, and training still read `images/`,
+so they do not run on a records-only workspace yet.
 
 ## Leaving images out of training
 
@@ -140,12 +144,27 @@ defaults list 1084: 524 up faces by coverage and no other face, and 97 hovering
 frames' worth of every face. The trainer drops the listed images from both
 splits when the file is present; delete it to train on every image.
 
+## Exporting image records
+
+`python3 -m mapping.export_records --workspace_path <workspace> --face-size N`
+renders the cube faces again from the videos and writes the images `sparse/0/`
+registered, in the database stage's record layout, into
+`<workspace>/records_export/` (or `--output`). The rig poses hold at
+any face size, since every size shares the panorama's centre and 90-degree
+field of view. Pass the `--frame-rate` mapping used: the export exits when the
+database's image count shows another sampling, which would pair names with the
+wrong panoramas.
+
+`python3 -m mapping.images_to_records --workspace_path <workspace>` converts an
+older workspace's `images/<face>/*.jpg` into `records/images/`, copying the
+JPEG bytes unchanged and each face's EXIF GPS; the image files stay in place.
+
 ## Georeferencing with the capture's GPS
 
 The database stage reads each video's DJI SRT beside it (same basename) or,
 failing that, the matching Insta360 LRV under the workspace, interpolated to
-each frame's time, and writes it into each face's EXIF and the position priors.
-The mapping stage reads the track back from `images/front/*.jpg`, or from the
+each frame's time, and writes it into each face's record and the position priors.
+The mapping stage reads the track back from the front face's record, or from the
 SRT or LRV for faces written without GPS. The camera number may differ between
 the MP4 and LRV:
 
@@ -196,10 +215,8 @@ map agreed: metres on a capture whose GPS only covers part of the run, tens of
 centimetres on a clean one. The map is left alone, unaligned, when fewer than
 three frames have both a pose and a fix.
 
-The file stays in the mapping workspace. `gsplat_server/client.py` uploads
-`images/`, `sparse/`, `masks/` and `excluded_images.txt` only, so a model trained on the server comes
-back in the `sparse/0/` frame but without it; keep the workspace, or carry the
-file yourself, to put the trained model back in world coordinates.
+The file stays in the mapping workspace: a trained model is in the `sparse/0/`
+frame, and the file puts it back in world coordinates.
 
 `scripts/run_pipeline.sh` runs this stage between stitching and training as part
 of the whole pipeline, passing `TRITON_URL` through to it.

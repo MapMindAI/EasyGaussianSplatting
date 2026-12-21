@@ -53,7 +53,7 @@ from mapping.depth.depth_maps import (
     without_depth_discontinuities,
 )
 from mapping.depth.scale_alignment import align_sparse_depth, median_relative_error, pose_depth_scale
-from mapping.file_listing import files_under
+from common.file_listing import files_under
 from mapping.triton.endpoint import add_endpoint_argument, resolve_endpoint
 
 # Views per DA3 request. The served model's input shape is fixed, so this has

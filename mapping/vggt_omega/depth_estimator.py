@@ -11,7 +11,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from mapping.onnx_session import onnx_session
+from common.onnx_session import onnx_session
 
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "vggt_omega_416.onnx"
 # VGGT confidence starts at 1 and runs to tens; sky and far background sit

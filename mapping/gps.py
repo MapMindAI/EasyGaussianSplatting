@@ -22,6 +22,9 @@ import numpy as np
 import pycolmap
 from pycolmap import logging
 
+from common.proto import record_pb2
+from common.record.recorder import RecordReader, index_path
+
 from .panorama_database import parse_image_name
 
 # Horizontal fixes are good to a few metres; the altitude on the same track
@@ -239,38 +242,22 @@ def sampled_fixes(video, fixes):
     return frame_fixes
 
 
-def read_image_fixes(image_directory, start_frame_index, stop_frame_index,
-                     seconds_per_frame):
-    """GPS fixes by frame index from sampled reference-face JPEGs in one
-    video range."""
-    if not image_directory.is_dir():
+def read_record_fixes(record_path, start_frame_index, stop_frame_index, seconds_per_frame):
+    """GPS fixes by frame index from one face's image record, in one video range."""
+    if not index_path(record_path).exists():
         return {}
-    output = _exiftool(
-        "-json", "-n", "-ext", "jpg",
-        "-GPSLatitude", "-GPSLatitudeRef", "-GPSLongitude", "-GPSLongitudeRef",
-        "-GPSAltitude", "-GPSAltitudeRef", str(image_directory),
-    )
     fixes = {}
-    for image in json.loads(output):
-        try:
-            frame_index = int(Path(image["SourceFile"]).stem)
-            latitude = float(image["GPSLatitude"])
-            longitude = float(image["GPSLongitude"])
-            altitude = float(image["GPSAltitude"])
-        except (KeyError, ValueError):
-            continue
-        if not start_frame_index <= frame_index < stop_frame_index:
-            continue
-        if image.get("GPSLatitudeRef") == "S":
-            latitude = -abs(latitude)
-        if image.get("GPSLongitudeRef") == "W":
-            longitude = -abs(longitude)
-        if image.get("GPSAltitudeRef") == 1:
-            altitude = -abs(altitude)
-        fixes[frame_index] = GpsFix(
-            (frame_index - start_frame_index) * seconds_per_frame,
-            latitude, longitude, altitude,
-        )
+    with RecordReader(record_path, record_pb2.Image) as record:
+        for name in record.names():
+            _, frame_index = parse_image_name(name)
+            if not start_frame_index <= frame_index < stop_frame_index:
+                continue
+            image = record.read(name)
+            if image.HasField("gps"):
+                fixes[frame_index] = GpsFix(
+                    (frame_index - start_frame_index) * seconds_per_frame,
+                    image.gps.latitude, image.gps.longitude, image.gps.altitude,
+                )
     return fixes
 
 

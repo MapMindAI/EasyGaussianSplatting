@@ -18,7 +18,7 @@ environment:
 
 ```
 cd /EasyGaussianSplatting
-rm -f gsplat_server/proto/*_pb2*.py
+rm -f common/proto/*_pb2*.py
 source scripts/gsplat_env.sh
-bash gsplat_server/proto/build.sh
+bash common/proto/build.sh
 ```

@@ -5,12 +5,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import cv2
 import numpy as np
 import pycolmap
 from pycolmap import logging
 
-from .progress import map_with_progress
+from common.progress import map_with_progress
+
+from ..image_records import RECORDS_DIRECTORY, ImageRecords, decode
 
 GLOBAL_FEATURES_FILENAME = "global_features.npz"
 
@@ -32,7 +33,8 @@ def _keypoints_blob(keypoints):
 
 
 def extract_features(workspace_path, local_extractor, global_extractor, num_threads=8):
-    """Extracts features for every image in `<workspace_path>/database.db`.
+    """Extracts features for every image in `<workspace_path>/database.db`,
+    decoded from the workspace's image records.
 
     Writes each image's keypoints and descriptors into the database, strongest
     detection first, and every global descriptor into the returned sidecar
@@ -43,7 +45,6 @@ def extract_features(workspace_path, local_extractor, global_extractor, num_thre
     this one.
     """
     workspace_path = Path(workspace_path)
-    images_dir = workspace_path / "images"
     global_features_path = workspace_path / GLOBAL_FEATURES_FILENAME
     logging.info(f"Extraction settings: num_threads={num_threads}")
 
@@ -51,7 +52,10 @@ def extract_features(workspace_path, local_extractor, global_extractor, num_thre
     global_features = []
 
     logging.info(f"Opening {workspace_path / 'database.db'}")
-    with pycolmap.Database.open(workspace_path / "database.db") as database:
+    with (
+        ImageRecords(workspace_path / RECORDS_DIRECTORY) as records,
+        pycolmap.Database.open(workspace_path / "database.db") as database,
+    ):
         images = database.read_all_images()
         # Every image is re-extracted, so drop whatever a previous run left:
         # writing a second row for an image the tables already hold would fail.
@@ -60,10 +64,7 @@ def extract_features(workspace_path, local_extractor, global_extractor, num_thre
         database.clear_descriptors()
 
         def extract(image):
-            image_path = images_dir / image.name
-            image_bgr = cv2.imread(str(image_path))
-            if image_bgr is None:
-                raise FileNotFoundError(f"Could not read {image_path}")
+            image_bgr = decode(records.read(image.name))
             return (
                 image.image_id,
                 local_extractor.extract(image_bgr),

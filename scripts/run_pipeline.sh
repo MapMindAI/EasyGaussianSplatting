@@ -22,7 +22,7 @@ REL_INSV="$(repo_relative_path "$1")"
 FRAME_RATE="${2:-}"
 OUTPUT_SIZE="${3:-8000x4000}"
 FACE_SIZE="${4:-}"
-PARAMETERS_FILE="${5:-${REPO_ROOT}/gsplat_server/config/gsplat_train_defaults.proto.txt}"
+PARAMETERS_FILE="${5:-${REPO_ROOT}/config/gsplat_train_defaults.proto.txt}"
 REL_PARAMETERS_FILE="$(repo_relative_path "${PARAMETERS_FILE}")"
 REL_OUTPUT_DIR="${REL_INSV%.*}_reconstruction"
 # The mapping workspace: images/<face>/, database.db, and sparse/0/.
@@ -44,7 +44,7 @@ docker run -i "${DOCKER_RUN_FLAGS[@]}" \
   "${DOCKER_IMAGE}" bash -s <<'CONTAINER'
 set -euo pipefail
 
-# The repo root, so mapping/ can import gsplat_server for the parameter schema.
+# The repo root, so mapping/ can import common/ for the parameter schema.
 export PYTHONPATH="${PWD}${PYTHONPATH:+:${PYTHONPATH}}"
 source scripts/gsplat_env.sh
 
