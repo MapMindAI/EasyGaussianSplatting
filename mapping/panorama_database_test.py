@@ -10,7 +10,7 @@ from common.proto import record_pb2
 from common.record.recorder import RecordReader, index_path
 from mapping import panorama_database
 from mapping.gps import GpsFix
-from mapping.image_records import ImageRecords, decode, image_record_path
+from mapping.image_records import decode, image_record_path, image_records
 from mapping.panorama_database import SampledVideo, expected_image_count
 
 
@@ -77,7 +77,7 @@ def test_writes_only_the_named_images_with_focal_length_and_gps(tmp_path, monkey
     assert written == ["front/000000.jpg", "right/000001.jpg", "front/000002.jpg"]
     with RecordReader(image_record_path(tmp_path, "front"), record_pb2.Image) as front:
         assert front.names() == ["front/000000.jpg", "front/000002.jpg"]
-    with ImageRecords(tmp_path) as records:
+    with image_records(tmp_path) as records:
         image = records.read("front/000002.jpg")
         assert image.focal_length_pixels == 8 and not image.HasField("gps")
         remap = panorama_database.build_remap("front", 16, 64, 32)

@@ -31,11 +31,34 @@ def test_record_of_empty_messages(tmp_path):
         assert reader.read("a") == record_pb2.Segmentation()
 
 
-def test_duplicate_name_is_refused(tmp_path):
+def test_a_name_written_again_reads_its_latest_message(tmp_path):
     with RecordWriter(tmp_path / "images") as writer:
-        writer.write("a", record_pb2.Image())
-        with pytest.raises(ValueError):
-            writer.write("a", record_pb2.Image())
+        writer.write("a", record_pb2.Image(jpeg=b"first"))
+        writer.write("b", record_pb2.Image(jpeg=b"b"))
+        writer.write("a", record_pb2.Image(jpeg=b"second"))
+    with RecordReader(tmp_path / "images", record_pb2.Image) as reader:
+        assert reader.names() == ["a", "b"]
+        assert reader.read("a").jpeg == b"second"
+
+
+def test_a_resumed_record_keeps_its_messages_and_indexes_each_write(tmp_path):
+    path = tmp_path / "depths"
+    with RecordWriter(path, resume=True) as writer:
+        writer.write("a", record_pb2.Image(jpeg=b"a"))
+    with pytest.raises(RuntimeError):
+        with RecordWriter(path, resume=True) as writer:
+            writer.write("b", record_pb2.Image(jpeg=b"b"))
+            with RecordReader(path, record_pb2.Image) as reader:
+                assert reader.read("b").jpeg == b"b"
+            raise RuntimeError
+    # Bytes an interruption left past the last indexed message are dropped.
+    with open(data_path(path), "ab") as data:
+        data.write(b"partial")
+    with RecordWriter(path, resume=True) as writer:
+        writer.write("c", record_pb2.Image(jpeg=b"c"))
+    with RecordReader(path, record_pb2.Image) as reader:
+        assert {name: reader.read(name).jpeg for name in reader.names()} == {"a": b"a", "b": b"b", "c": b"c"}
+    assert data_path(path).stat().st_size == 3 * len(record_pb2.Image(jpeg=b"a").SerializeToString())
 
 
 def test_interrupted_write_leaves_no_index(tmp_path):

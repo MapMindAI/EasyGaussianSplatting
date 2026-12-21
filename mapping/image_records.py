@@ -1,5 +1,6 @@
-"""A workspace's cube-face images: one record per face under records/images/,
-written by the database stage in place of image files."""
+"""A workspace's records, one per cube face and kind under records/: the
+images the database stage writes in place of image files, and the training
+masks (segmentations/) and depths (depths/) derived from them."""
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -8,13 +9,28 @@ import cv2
 import numpy as np
 
 from common.proto import record_pb2
-from common.record.recorder import RecordReader
+from common.record.face_records import FaceRecords
 
 RECORDS_DIRECTORY = "records"
+IMAGES = "images"
+SEGMENTATIONS = "segmentations"
+DEPTHS = "depths"
 
 
 def image_record_path(records_path, face):
-    return Path(records_path) / "images" / face
+    return Path(records_path) / IMAGES / face
+
+
+def image_records(records_path):
+    return FaceRecords(Path(records_path) / IMAGES, record_pb2.Image)
+
+
+def segmentation_records(records_path):
+    return FaceRecords(Path(records_path) / SEGMENTATIONS, record_pb2.Segmentation)
+
+
+def depth_records(records_path):
+    return FaceRecords(Path(records_path) / DEPTHS, record_pb2.Depth)
 
 
 def image_message(jpeg, focal_length, fix):
@@ -32,28 +48,14 @@ def decode(image):
     return cv2.imdecode(np.frombuffer(image.jpeg, np.uint8), cv2.IMREAD_COLOR)
 
 
-class ImageRecords:
-    """The face records under `records_path`, read by image name ("<face>/<index>.jpg")."""
+def segmentation_message(training_mask):
+    """A uint8 training mask, 255 where training looks, as a Segmentation."""
+    return record_pb2.Segmentation(mask_png=cv2.imencode(".png", training_mask)[1].tobytes())
 
-    def __init__(self, records_path):
-        self._readers = {
-            index.stem: RecordReader(index.with_suffix(""), record_pb2.Image)
-            for index in (Path(records_path) / "images").glob("*.index")
-        }
 
-    def read(self, name):
-        face, _, _ = name.partition("/")
-        return self._readers[face].read(name)
-
-    def close(self):
-        for reader in self._readers.values():
-            reader.close()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exception_type, exception, traceback):
-        self.close()
+def decode_mask(segmentation):
+    """A Segmentation's training mask as a bool array, True where training looks."""
+    return cv2.imdecode(np.frombuffer(segmentation.mask_png, np.uint8), cv2.IMREAD_GRAYSCALE) > 127
 
 
 def _observed_colors(image, records):

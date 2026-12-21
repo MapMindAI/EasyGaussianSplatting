@@ -39,7 +39,7 @@ def test_block_reconstruction_keeps_the_images_and_the_points_they_observe():
 
 def test_write_block_workspace_writes_the_model_and_links_the_folders(tmp_path):
     workspace = tmp_path / "workspace"
-    for folder in ["images", "depths"]:
+    for folder in ["records", "images"]:
         (workspace / folder).mkdir(parents=True)
     (workspace / "excluded_images.txt").write_text("a.jpg\n")
     directory = workspace / "block_training" / "blocks" / "block_00"
@@ -49,6 +49,6 @@ def test_write_block_workspace_writes_the_model_and_links_the_folders(tmp_path):
     written = pycolmap.Reconstruction(str(directory / "sparse" / "0"))
     assert [image.name for image in written.images.values()] == ["c.jpg"]
     assert len(written.points3D) == 1
-    assert os.readlink(directory / "images") == "../../../images"
-    assert (directory / "depths").is_dir() and not (directory / "masks").exists()
+    assert os.readlink(directory / "records") == "../../../records"
+    assert (directory / "images").is_dir() and not (directory / "masks").exists()
     assert (directory / "excluded_images.txt").read_text() == "a.jpg\n"

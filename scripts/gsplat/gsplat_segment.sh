@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Container: generate training masks in the active gsplat environment.
+# Container: write training masks into the workspace's segmentation records
+# in the active gsplat environment.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -20,7 +21,7 @@ if parameters.mask_people or parameters.mask_sky:
     from mapping.triton.segment_people import main
 
     main([
-        str(directory / "images"), str(directory / "masks"),
+        str(directory / "records"),
         "--mask-people" if parameters.mask_people else "--no-mask-people",
         "--mask-sky" if parameters.mask_sky else "--no-mask-sky",
     ])

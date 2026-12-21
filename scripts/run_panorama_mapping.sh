@@ -26,8 +26,10 @@ for input_video in "${input_videos[@]}"; do
     "${input_video}" "${input_video%.*}.mp4" "${OUTPUT_SIZE}"
 done
 
-# Each stage in a fresh process.
+# Each stage in a fresh process. Global mapping is given no image directory, as
+# the faces live in records, so COLMAP's per-image read warnings are dropped.
 for stage in database extraction matching mapping; do
-  python3 -m mapping.mapping_pipeline --workspace_path "${WORKSPACE_PATH}" --stage "${stage}" "$@"
+  python3 -m mapping.mapping_pipeline --workspace_path "${WORKSPACE_PATH}" --stage "${stage}" "$@" \
+    2> >(grep -v --line-buffered "Could not read image" >&2)
 done
 python3 -m mapping.image_selection "${WORKSPACE_PATH}"

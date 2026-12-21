@@ -47,17 +47,19 @@ also predicts the cameras. Confidence is the model's (1 and up) times 1/5:
 A group with neither is skipped. Depth discontinuities (log-depth gradient
 above 0.15) are zeroed. An image in several groups keeps the prediction with
 the lowest sparse error. Images with no depth, including every `up` and
-`down` face, get empty files.
+`down` face, get empty messages.
 
-Each `depths/<image>.npz` holds `depth` (float16, COLMAP frame), `confidence`
-(uint8 steps of 0.05, saturating at 12.75) and the group's `scale`.
+Each image's Depth message in the workspace's `records/depths/<face>` record
+holds `depth` (float16, COLMAP frame), `confidence` (uint8 steps of 0.05,
+saturating at 12.75) and the group's `scale`. A rerun keeps every depth
+written, interrupted runs included, and predicts only the groups still missing one.
 
 ## 4. Cross-view fusion
 
 `mapping/depth/cross_view_fusion.py` checks each frame's confident pixels
 against its 8 most covisible neighbours. A pixel in free space a neighbour saw
 through is zeroed; the rest are averaged with the neighbours that agree.
-Confidence is stored unchanged. `depths/fusion.json` marks the maps fused.
+Confidence is stored unchanged. `records/depths/fusion.json` marks the maps fused.
 
 ## 5. Point cloud
 

@@ -2,10 +2,10 @@
 """One COLMAP workspace per training block (doc/block_training.md).
 
 A block's workspace holds, in sparse/0, the poses of its training images and
-the SfM points they observe, and links the scene workspace's images/, depths/,
-masks/ and excluded_images.txt. gsplat_train.sh then trains it like any workspace: its
-segmentation and depth stages find every mask and depth already written, and
-only merge the block's own depth_points.ply from its images' depths.
+the SfM points they observe, and links the scene workspace's records/, images/,
+and excluded_images.txt. gsplat_train.sh then trains it like any workspace: its
+segmentation and depth stages find every mask and depth already in the records,
+and only merge the block's own depth_points.ply from its images' depths.
 
 The scene's held-out images, every test_every-th by name as gsplat splits
 them, are left out of every block, so the merged model is evaluated on images
@@ -19,9 +19,10 @@ import os
 
 import pycolmap
 
+from mapping.image_records import RECORDS_DIRECTORY
 from mapping.image_selection import EXCLUDED_IMAGES_NAME
 
-LINKED_PATHS = ("images", "depths", "masks", EXCLUDED_IMAGES_NAME)
+LINKED_PATHS = (RECORDS_DIRECTORY, "images", EXCLUDED_IMAGES_NAME)
 
 
 def held_out(image_names, test_every):
@@ -72,7 +73,7 @@ def write_block_workspace(workspace, reconstruction, observed, image_names, dire
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("workspace", help="Holds images/, sparse/0, and optionally depths/ and masks/.")
+    parser.add_argument("workspace", help="Holds records/ or images/, and sparse/0.")
     parser.add_argument("manifest", help="partition.py's <method>.json")
     parser.add_argument("output_dir", help="Receives one workspace per block, by name.")
     parser.add_argument("test_every", type=int, help="The scene's held-out split, as gsplat takes it.")

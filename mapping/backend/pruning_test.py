@@ -2,10 +2,11 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image
 
 from common.parameters import load_default_parameters, load_parameters
 from common.proto import gsplat_pb2
+from common.record.face_records import FaceRecordWriter
+from mapping.image_records import segmentation_message, segmentation_records
 from mapping.backend.pruning import (
     load_training_mask, pruning_steps, removal_mask, validate_pruning,
     validate_pruning_configuration,
@@ -94,16 +95,20 @@ def test_pruning_requires_one_gpu(world_size):
         validate_pruning_configuration(configuration, world_size)
 
 
+def write_masks(records_path, masks):
+    with FaceRecordWriter(records_path / "segmentations") as writer:
+        for name, mask in masks.items():
+            writer.write(name, segmentation_message(mask))
+    return segmentation_records(records_path)
+
+
 def test_training_mask_missing_or_all_black_preserves_camera_mask(tmp_path):
-    assert load_training_mask(tmp_path, "face.jpg", (4, 4)) is None
-    (tmp_path / "masks").mkdir()
-    Image.fromarray(np.zeros((2, 2), dtype=np.uint8)).save(tmp_path / "masks/face.jpg.png")
-    assert load_training_mask(tmp_path, "face.jpg", (4, 4)) is None
+    masks = write_masks(tmp_path, {"rig/black.jpg": np.zeros((2, 2), dtype=np.uint8)})
+    assert load_training_mask(masks, "rig/face.jpg", (4, 4)) is None
+    assert load_training_mask(masks, "rig/black.jpg", (4, 4)) is None
 
 
 def test_training_mask_uses_nearest_resize_and_threshold(tmp_path):
-    (tmp_path / "masks/rig").mkdir(parents=True)
     values = np.array([[0, 127], [128, 255]], dtype=np.uint8)
-    Image.fromarray(values).save(tmp_path / "masks/rig/face.jpg.png")
-    mask = load_training_mask(tmp_path, "rig/face.jpg", (4, 4))
+    mask = load_training_mask(write_masks(tmp_path, {"rig/face.jpg": values}), "rig/face.jpg", (4, 4))
     np.testing.assert_array_equal(mask, np.repeat(np.repeat(values > 127, 2, axis=0), 2, axis=1))

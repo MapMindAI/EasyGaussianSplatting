@@ -40,7 +40,7 @@ _AXIS_MASK = (1 << _AXIS_BITS) - 1
 _FOLD_ROWS = 8_000_000
 # Voxels converted to points and written per slice.
 _WRITE_ROWS = 4_000_000
-# Images read ahead in parallel; reading the depth files dominates on network storage.
+# Images read ahead in parallel; reading the depths dominates on network storage.
 _LOAD_THREADS = 8
 
 
@@ -242,23 +242,27 @@ def prefetched(function, items, num_threads):
             yield pending.popleft().result()
 
 
-def write_depth_point_cloud(model_dir, depth_dir, output_path, voxel_factor, mask_dir, depth_filter):
-    """Merge every depth file under `depth_dir` for the COLMAP model in
-    `model_dir` into `output_path`, keeping what `depth_filter` and the masks
-    in `mask_dir` (which may be None) keep; returns the point count."""
-    import cv2
+def write_depth_point_cloud(model_dir, output_path, voxel_factor, masks, depth_filter):
+    """Merge every depth in the depth records of the COLMAP workspace
+    `model_dir` into `output_path`, keeping what `depth_filter` and, with
+    `masks`, the segmentation records keep; returns the point count."""
     import pycolmap
     from tqdm import tqdm
 
     from mapping.depth.covisibility_groups import centre_and_rotation
     from mapping.depth.depth_maps import (
-        depth_path,
+        depth_map_from_message,
         depth_rows,
-        load_depth_map,
         supervised_depth,
         training_masks,
     )
-    from common.file_listing import files_under
+    from mapping.image_records import (
+        RECORDS_DIRECTORY,
+        decode,
+        depth_records,
+        image_records,
+        segmentation_records,
+    )
 
     reconstruction = pycolmap.Reconstruction(model_dir / "sparse" / "0")
     poses = {}
@@ -272,18 +276,16 @@ def write_depth_point_cloud(model_dir, depth_dir, output_path, voxel_factor, mas
     print(f"Voxel edge {voxel_size:.4g}: {voxel_factor} of the scene scale {scale:.4g}; "
           f"confidence >= {depth_filter.min_confidence:.4g}", flush=True)
 
-    written = set(files_under(depth_dir))
-    with_depth = [
-        image for image in reconstruction.images.values()
-        if depth_path(depth_dir, image.name) in written
-    ]
-    training_mask = training_masks(mask_dir)
+    records_dir = model_dir / RECORDS_DIRECTORY
+    depths, source_images = depth_records(records_dir), image_records(records_dir)
+    with_depth = [image for image in reconstruction.images.values() if image.name in depths]
+    training_mask = training_masks(segmentation_records(records_dir) if masks else None)
 
     def load(image):
-        depth_map = load_depth_map(depth_path(depth_dir, image.name))
+        depth_map = depth_map_from_message(depths.read(image.name))
         if depth_map is None:
             return None
-        bgr = cv2.imread(str(model_dir / "images" / image.name))
+        bgr = decode(source_images.read(image.name))
         if bgr is None:
             return None
         depth = supervised_depth(depth_map, training_mask(image.name), depth_filter)

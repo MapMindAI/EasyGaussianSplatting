@@ -7,17 +7,24 @@ gsplat environment includes the CUDA extensions the trainer needs.
 ## Prerequisites
 
 Build or pull the image, and create a workspace with
-`mapping.mapping_pipeline`. The workspace must contain `images/` and
-`sparse/0/`:
+`mapping.mapping_pipeline`. The workspace must contain `sparse/0/` and the
+image records `records/` (or, in an older workspace, `images/`):
 
 ```text
 data/pano_mapping/
-├── images/
+├── records/images/
 └── sparse/0/
 ```
 
-Optionally create masks before training. White pixels are supervised and black
-pixels are ignored:
+The trainer reads the records when `records/images/` exists and `images/`
+otherwise. `--image_records <directory>` names another record directory, such
+as the `records_export/` that
+[`mapping.export_records`](panorama_mapping.md#exporting-image-records) writes
+at another face size; the intrinsics scale to the records' image size.
+
+Optionally create masks before training, into the workspace's
+`records/segmentations/`. White pixels are supervised and black pixels are
+ignored:
 
 ```bash
 WORKSPACE_PATH=data/pano_mapping
@@ -29,7 +36,7 @@ docker run -it --rm --gpus all --shm-size=8g \
   bash -lc '
     source scripts/gsplat_env.sh
     python3 mapping/triton/segment_people.py \
-      "'"${WORKSPACE_PATH}"'/images" "'"${WORKSPACE_PATH}"'/masks"
+      "'"${WORKSPACE_PATH}"'/records"
   '
 ```
 
@@ -39,8 +46,12 @@ model, which needs `models/skyseg.onnx` (see [tools.md](tools.md#sky-segmentatio
 Training leaves out the images listed in the workspace's `excluded_images.txt`
 when present (see [panorama_mapping.md](panorama_mapping.md#leaving-images-out-of-training)).
 
-Training works without `masks/`. With `--job_parameters`, training and the depth
-cloud read it only when `mask_people` or `mask_sky` is set.
+Training works without masks. With `--job_parameters`, training and the depth
+cloud read them only when `mask_people` or `mask_sky` is set. Masks and depths
+always come from `<workspace>/records/`, whichever `--image_records` the images
+come from. `python3 -m mapping.images_to_records` converts an older workspace's
+`images/`, `masks/`, and `depths/` files into these records; `gsplat_train.sh`
+runs it when the workspace has `sparse/` and `images/` but no `records/`.
 
 ## Train
 
@@ -187,15 +198,15 @@ every step (H × W × 3 bytes each), with its training mask when masking is on
 on (2 bytes per depth-map pixel).
 
 `--cache_images_gpu` keeps each training image JPEG-encoded in host RAM instead
-(the file's own bytes for an undistorted JPEG, otherwise re-encoded at quality
-95) and decodes every batch with nvJPEG on the GPU: about 0.5–1 MB per
+(the file's or record's own bytes for an undistorted JPEG at full size,
+otherwise re-encoded at quality 95) and decodes every batch with nvJPEG on the GPU: about 0.5–1 MB per
 1920 × 1920 image rather than 11 MB, with no CPU decode or full-size copy per
 step. Filtered depth maps go to GPU memory (2 bytes per depth-map pixel), and
 the depth supervision of each batch is built there; masks stay in host RAM.
 
 When the workspace sits on a slow network mount, set `GSPLAT_LOCAL_DIR` to a
 local-disk directory (not a `tmpfs`, which counts as RAM): `gsplat_train.sh`
-copies `images*/`, `masks/`, `depths/`, `sparse/`, `depth_points.ply`, and
+copies `images*/`, `records/`, `sparse/`, `depth_points.ply`, and
 `excluded_images.txt` to
 `$GSPLAT_LOCAL_DIR/<workspace name>` after segmentation and depth, skipping
 files an earlier run copied, and trains from there. Results still go to
@@ -248,24 +259,24 @@ PPISP phases that freeze Gaussians skip pruning callbacks.
 
 ## Image and supervision settings
 
-A `data_factor` above 1 trains on `<workspace>/images_<data_factor>/`, which
-the first run writes from `images/`.
+A `data_factor` above 1 downscales record images as they load; from `images/`,
+it trains on `<workspace>/images_<data_factor>/`, which the first run writes.
 Grayscale and palette images train as RGB.
 
 Calling `mapping/train_gsplat_with_masks.py` directly does not generate masks
 or depth; `scripts/gsplat_train.sh` does both when the parameters ask for them,
 or run them separately. When `run_depth: true`, the trainer initializes from the SfM points
 plus any `<workspace>/depth_points.ply` (thinned to keep the total within
-0.8 × `cap_max` under MCMC), and with a positive `depth_lambda_begin` uses any
-existing `<workspace>/depths/*.npz` files for depth supervision. It logs generated-depth
+0.8 × `cap_max` under MCMC), and with a positive `depth_lambda_begin` uses the
+depth records for depth supervision. It logs generated-depth
 minus sparse-COLMAP-depth statistics for samples within two pixels of each
-sparse point. A `--ckpt` evaluation skips the depth seed and depth files, and
+sparse point. A `--ckpt` evaluation skips the depth seed and depths, and
 `gsplat_train.sh` skips the depth stage for it.
 
 ## Masks
 
-`mask_people` and `mask_sky` generate masks before training when the workspace
-has no `masks/`:
+`mask_people` and `mask_sky` generate masks before training for the images
+without one in `records/segmentations/`:
 
 ```text
 mask_people: true
@@ -274,9 +285,9 @@ mask_sky: true
 
 `mask_people` runs torchvision's COCO-trained Mask R-CNN; `mask_sky` runs the
 U²-Net sky model at `models/skyseg.onnx` (see [tools.md](tools.md#sky-segmentation)).
-Both default to false; enabling both combines their masks. An existing `masks/`
-always wins over segmentation, but training and the depth cloud ignore it
-unless one of the two is set.
+Both default to false; enabling both combines their masks. An existing mask
+always wins over segmentation, but training and the depth cloud ignore the
+masks unless one of the two is set.
 
 ## Depth supervision
 
@@ -297,8 +308,8 @@ depth_voxel_factor: 0.001
 depth_min_confidence: 0.5
 ```
 
-It runs after segmentation and before training, writing `depths/` into the
-workspace; existing depth files are kept, so only images without one are
+It runs after segmentation and before training, writing the workspace's
+`records/depths/`; existing depths are kept, so only images without one are
 predicted. `mapping/vggt_omega/generate_depth.py` groups up to 12 images that
 view the same part of the scene and runs `models/vggt_omega_416.onnx` on the
 local GPU (see [tools.md](tools.md#vggt-omega-instead-of-da3));
@@ -311,7 +322,7 @@ before anything is written. A group with neither enough sparse points nor
 consistent cameras is skipped rather than written at a guessed scale, and an
 image left without depth trains without a depth term.
 
-`depths/` holds one `<image_name>.npz` per image: the model's full, unfiltered
+`records/depths/` holds one Depth message per image: the model's full, unfiltered
 416x416 depth and confidence, with the group's scale, fused with its covisible
 neighbours' (`mapping/depth/depth_maps.py`, [cross_view_fusion.md](cross_view_fusion.md)).
 The trainer filters it by `depth_min_confidence` and the image's mask,

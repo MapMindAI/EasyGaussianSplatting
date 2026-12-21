@@ -81,5 +81,5 @@ def parameters_to_complete_text(parameters):
 
 
 def masking_enabled(parameters):
-    """Whether training and the depth cloud read masks/."""
+    """Whether training and the depth cloud read the segmentation records."""
     return parameters.mask_people or parameters.mask_sky

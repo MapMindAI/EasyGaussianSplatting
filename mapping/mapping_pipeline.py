@@ -30,7 +30,7 @@ from .triton.clients import (
     LocalFeatureExtractor,
 )
 from . import gps
-from .image_records import RECORDS_DIRECTORY, ImageRecords, image_record_path, point_colors
+from .image_records import RECORDS_DIRECTORY, image_record_path, image_records, point_colors
 from .panorama_database import (
     DEFAULT_FACES,
     FACE_AXES,
@@ -129,7 +129,7 @@ def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
         )
     if not reconstructions:
         raise RuntimeError("Global mapping produced no reconstruction")
-    with ImageRecords(workspace_path / RECORDS_DIRECTORY) as records:
+    with image_records(workspace_path / RECORDS_DIRECTORY) as records:
         for model in reconstructions.values():
             point_colors(model, records)
     for index, model in sorted(reconstructions.items()):

@@ -25,7 +25,7 @@ mask_people: true
 mask_sky: false
 
 # Predict depth with VGGT-Omega and supervise training on it, when the
-# workspace holds no depths/ of its own. Off by default: it costs another pass
+# workspace's records hold no depths of their own. Off by default: it costs another pass
 # over the images and needs the depth model served alongside the others.
 run_depth: true
 # Weight of the depth term in the loss. 0.003 scored best in the depth weight
