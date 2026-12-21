@@ -19,8 +19,10 @@ def onnx_session(model_path):
         for provider in ("CUDAExecutionProvider", "CPUExecutionProvider")
         if provider in onnxruntime.get_available_providers()
     ]
+    # Errors only: the exports' unused initializers and graph rewrites warn at load, and
+    # VGGT-Omega's ScatterND warns on every run through the process-wide default logger.
+    onnxruntime.set_default_logger_severity(3)
     options = onnxruntime.SessionOptions()
-    # Errors only: the exports' unused initializers and graph rewrites otherwise warn at load.
     options.log_severity_level = 3
     session = onnxruntime.InferenceSession(str(model_path), options, providers=providers)
     if session.get_providers()[0] != "CUDAExecutionProvider":
