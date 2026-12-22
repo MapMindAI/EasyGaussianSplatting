@@ -216,8 +216,9 @@ export at `models/vggt_omega_416.onnx` (with its `.onnx.data`), or pass
 `--model`. Groups hold up to 20 views, though the export's `.json` lists
 10 as its maximum. Inputs are a fixed 416x416; images are resized to that,
 ignoring aspect ratio, and the maps kept at that size. Groups of two views or more
-are kept. Groups are runs of consecutive frames of each face; turning
-`SEQUENTIAL_GROUPS` off groups covisible frames instead. Whenever the depths were fused, it merges every depth into
+are kept. Groups are runs of consecutive frames of each face of each video, a
+camera jump marking a new video; turning `SEQUENTIAL_GROUPS` off groups
+covisible frames instead. Whenever the depths were fused, it merges every depth into
 `<model_dir>/depth_points.ply` (`mapping/depth/point_cloud.py`): each map,
 filtered as above with the masks when `--masks` is given, lifted pixel by pixel through
 the COLMAP intrinsics and poses, coloured from the image, and averaged per voxel, with torch on the GPU when

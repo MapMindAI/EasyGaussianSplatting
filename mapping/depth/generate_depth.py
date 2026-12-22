@@ -40,7 +40,12 @@ from typing import NamedTuple
 import cv2
 import numpy as np
 
-from mapping.depth.covisibility_groups import Frame, centre_and_rotation, select_groups
+from mapping.depth.covisibility_groups import (
+    Frame,
+    centre_and_rotation,
+    rotation_angle_degrees,
+    select_groups,
+)
 from mapping.depth.cross_view_fusion import SUMMARY_NAME, fuse_depths
 from common.record.face_records import FaceRecordWriter
 from mapping.depth.depth_maps import (
@@ -67,6 +72,9 @@ from mapping.triton.endpoint import add_endpoint_argument, resolve_endpoint
 # to match the deployed model (see third_party/EasyTensorRT).
 GROUP_SIZE = 5
 SKIPPED_DEPTH_FACES = {"up", "down"}
+# A step this many times the face's median, or a larger turn, starts a new video.
+SEQUENCE_BREAK_STEP_RATIO = 10.0
+SEQUENCE_BREAK_DEGREES = 45.0
 # Why a group produced nothing.
 UNREADABLE, UNSCALED = "unreadable", "unscaled"
 
@@ -161,14 +169,33 @@ def depth_groups(points, observations, group_size, minimum_group_size):
     )
 
 
-def sequential_groups(names, group_size, minimum_group_size):
-    """As depth_groups, but runs of `group_size` consecutive frames of each
-    face, the last one filled out with the frames before it."""
+def face_sequences(observations):
+    """Each face's frames in order, split where the camera jumps between videos."""
     frames_by_face = {}
-    for name in depth_frame_names(names):
+    for name in depth_frame_names(observations):
         frames_by_face.setdefault(Path(name).parts[0], []).append(name)
-    groups, ungrouped = [], []
+    sequences = []
     for frames in frames_by_face.values():
+        centres, rotations = zip(*(
+            centre_and_rotation(observations[name].camera_from_world) for name in frames
+        ))
+        steps = np.linalg.norm(np.diff(centres, axis=0), axis=1)
+        limit = SEQUENCE_BREAK_STEP_RATIO * max(np.median(steps) if len(steps) else 0.0, 1e-6)
+        sequence = [frames[0]]
+        for name, step, first, second in zip(frames[1:], steps, rotations, rotations[1:]):
+            if step > limit or rotation_angle_degrees(first.T @ second) > SEQUENCE_BREAK_DEGREES:
+                sequences.append(sequence)
+                sequence = []
+            sequence.append(name)
+        sequences.append(sequence)
+    return sequences
+
+
+def sequential_groups(observations, group_size, minimum_group_size):
+    """As depth_groups, but runs of `group_size` frames of each face_sequences
+    run, the last filled out with the frames before it."""
+    groups, ungrouped = [], []
+    for frames in face_sequences(observations):
         if len(frames) < minimum_group_size:
             ungrouped.extend(frames)
             continue
@@ -230,7 +257,8 @@ def generate_depths(args, make_estimator, group_size, minimum_group_size, sequen
     """Write depth maps for `args.model_dir` with `make_estimator()`'s model,
     over groups of `minimum_group_size` to `group_size` images, then fuse them
     with their neighbours'. Returns whether they were fused this run.
-    `sequential` groups consecutive frames of each face instead of covisible ones.
+    `sequential` groups consecutive frames of each face of each video instead
+    of covisible ones.
 
     The estimator's run(images_bgr) returns per-image `depth_list` and
     `depth_conf_list` maps and its predicted `camera_from_world_list`.

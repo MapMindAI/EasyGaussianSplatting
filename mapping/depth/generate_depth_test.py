@@ -99,18 +99,29 @@ def test_depth_groups_link_cameras_viewing_the_same_points_and_skip_up_and_down(
     assert ungrouped == ["back/000000.jpg"]
 
 
-def test_sequential_groups_fill_the_last_run_with_earlier_frames_and_skip_up_and_down():
-    names = [f"front/{index:06d}.jpg" for index in range(7)] + [
-        f"left/{index:06d}.jpg" for index in range(2)
-    ] + ["back/000000.jpg", "up/000000.jpg", "up/000001.jpg"]
+def test_sequential_groups_split_videos_fill_each_last_run_and_skip_up_and_down():
+    turned = np.column_stack([[[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]], np.zeros(3)])
+    cameras = {
+        # Frames 7-9 are a second video, 100 units on.
+        **{f"front/{index:06d}.jpg": camera_at(index + 93.0 * (index >= 7)) for index in range(10)},
+        # left/000002 turns 90 degrees.
+        "left/000000.jpg": camera_at(0.0), "left/000001.jpg": camera_at(1.0),
+        "left/000002.jpg": turned,
+        "back/000000.jpg": camera_at(0.0),
+        "up/000000.jpg": camera_at(0.0), "up/000001.jpg": camera_at(1.0),
+    }
+    observations = {
+        name: Observations(camera, np.zeros((0, 2)), np.zeros(0), np.zeros(0, np.int64))
+        for name, camera in cameras.items()
+    }
 
-    groups, ungrouped = sequential_groups(reversed(names), 3, 2)
+    groups, ungrouped = sequential_groups(observations, 3, 2)
 
     assert groups == [
         [f"front/{index:06d}.jpg" for index in indices]
-        for indices in ((0, 1, 2), (3, 4, 5), (4, 5, 6))
+        for indices in ((0, 1, 2), (3, 4, 5), (4, 5, 6), (7, 8, 9))
     ] + [["left/000000.jpg", "left/000001.jpg"]]
-    assert ungrouped == ["back/000000.jpg"]
+    assert ungrouped == ["back/000000.jpg", "left/000002.jpg"]
 
 
 # --- sampling --------------------------------------------------------------

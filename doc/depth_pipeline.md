@@ -20,10 +20,11 @@ with the first parameters file's `depth_voxel_factor` and
 
 ## 1. Groups
 
-`mapping/vggt_omega/generate_depth.py` splits each face's frames, in order,
-into runs of 20; a shorter last run takes the frames before it, and a frame in
-two runs keeps the better-fitting depth. The `up` and `down` faces are not
-grouped.
+`mapping/vggt_omega/generate_depth.py` splits each face's frames of each video,
+in order, into runs of 20; a shorter last run takes the frames before it, and a
+frame in two runs keeps the better-fitting depth. The `up` and `down` faces are
+not grouped. A new video starts where consecutive frames' COLMAP cameras are
+more than 10 times the face's median step apart or turned more than 45°.
 
 With `SEQUENTIAL_GROUPS` off, `mapping/depth/covisibility_groups.py` instead
 groups 2 to 20 frames that view the same scene. Two frames link when they share at least 20 sparse points and 20%

@@ -356,8 +356,8 @@ depth_min_confidence: 0.5
 It runs after segmentation and before training, writing the workspace's
 `records/depths/`; existing depths are kept, so only images without one are
 predicted. `mapping/vggt_omega/generate_depth.py` groups runs of up to 20
-consecutive frames of each face and runs `models/vggt_omega_416.onnx` on the
-local GPU (see [tools.md](tools.md#vggt-omega-instead-of-da3));
+consecutive frames of each face of each video and runs
+`models/vggt_omega_416.onnx` on the local GPU (see [tools.md](tools.md#vggt-omega-instead-of-da3));
 [depth_pipeline.md](depth_pipeline.md) covers every step from prediction to the
 loss.
 
