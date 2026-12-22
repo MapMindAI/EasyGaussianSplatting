@@ -500,6 +500,7 @@ from mapping.backend.regularization import (  # noqa: E402
 from mapping.backend.pruning import (  # noqa: E402
     attach_pruning, load_training_mask, pruning_steps, validate_pruning,
 )
+from mapping.backend.detail_split import validate_detail_split  # noqa: E402
 from common.proto import gsplat_pb2  # noqa: E402
 from mapping.backend.world_frame import (  # noqa: E402
     capture_scene_transform,
@@ -569,6 +570,7 @@ def load_job_parameters():
         return None
     parameters = load_parameters(sys.argv[parameter_index + 1])
     validate_pruning(parameters)
+    validate_detail_split(parameters)
     flags = [
         "--data_factor", str(parameters.data_factor),
         "--max_steps", str(parameters.iterations),
@@ -614,6 +616,9 @@ original_cli = gsplat.distributed.cli
 def cli_with_configuration(function, configuration, verbose=False):
     if parameters is not None and pruning_steps(parameters):
         attach_pruning(function.__globals__, parameters)
+    if training and parameters.mcmc_detail_split_enabled:
+        from mapping.backend.detail_split_strategy import attach_detail_split
+        attach_detail_split(function.__globals__, configuration, parameters)
     # simple_trainer's functions and classes are only reachable once
     # runpy has defined them, through the globals of its main.
     record_per_image_metrics(function.__globals__["Runner"])

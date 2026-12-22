@@ -26,6 +26,10 @@ cap_max: 30000000
 # Relocate Gaussians at or below this opacity during refinement.
 min_opacity: 0.005
 mcmc_prune_keep_cap_max: true
+# Split detailed Gaussians into half of MCMC's dead rows: at 10M Gaussians,
+# -0.023 LPIPS and +0.009 SSIM, sharper close-range texture (wiki: Development -
+# Close-Range Detail in MCMC).
+mcmc_detail_split_enabled: true
 
 # Spherical-harmonic degree for view-dependent colour.
 sh_degree: 0
