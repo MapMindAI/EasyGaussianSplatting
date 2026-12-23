@@ -31,6 +31,11 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 ├── doc/                          # Pipeline, tooling, and training guides.
 ├── mapping/
 │   ├── benchmark/                # Parameter sweeps and their Markdown report.
+│   │   ├── check_parameter_sets.py # Set count, names, and changed parameters, before training.
+│   │   ├── check_parameter_sets_test.py # Each rejected case and an unchanged rerun.
+│   │   ├── compare_parameter_sets.sh # Its parameter sets trained on one workspace, then their report.
+│   │   ├── comparison_report.py  # HTML comparison of finished runs, from comparison_report.html.
+│   │   ├── comparison_report_test.py # Scores, settings, images, and crop choice.
 │   │   ├── evaluate_sweep.sh     # Each run's checkpoint in a sweep or workspace evaluated with another test_every.
 │   │   ├── grid_sweep.sh         # gsplat_train.sh once per combination of field values.
 │   │   ├── sweep_common.sh       # Run step of the gsplat_train.sh sweeps.

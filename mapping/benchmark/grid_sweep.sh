@@ -27,6 +27,8 @@ while [ $# -gt 0 ]; do
     shift
   fi
 done
+# Metrics only: saving each render image takes seconds.
+SWEEP_TRAINER_FLAGS+=(--skip_render_images)
 set -- "${ARGUMENTS[@]}"
 if [ $# -eq 0 ]; then
   echo "${USAGE}" >&2

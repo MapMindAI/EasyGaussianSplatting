@@ -352,6 +352,33 @@ Trainer flags after the axes, such as `--cache_images`, go to every run; they
 are not part of the run names, so a finished run is not retrained when they
 change.
 
+The best parameters differ between captures. `mapping/benchmark/compare_parameter_sets.sh`
+trains a workspace with each set in its `PARAMETER_SETS` over
+`config/gsplat_train_large.proto.txt`, one after another, into
+`<workspace>/parameter_comparison/<set>/`. The shipped sets vary `opacities_lr`,
+`min_opacity`, and `mcmc_detail_split_enabled`:
+
+```
+mapping/benchmark/compare_parameter_sets.sh data/panorama [field=value...] [trainer flags...]
+```
+
+Extra fields and flags go to every run. A rerun skips finished sets and
+continues with the rest. `PARAMETER_SETS` takes 2 to 8 sets. Before training, it
+stops if a trained set's parameters, extra fields included, have changed: rename
+the set or delete its directory. Changed trainer flags are not detected. It then
+writes `parameter_comparison/index.html`: scores, settings that differ, a slider
+over every held-out view with its error difference, full-resolution crops where
+the sets diverge most, and the training loss. Copy `index.html` and `images/`
+together. A set that failed is named and left out.
+
+`mapping/benchmark/comparison_report.py` writes the same page for any 2 to 8 runs
+with the same held-out images and saved renders, without reading their PLYs:
+
+```
+python3 -m mapping.benchmark.comparison_report data/panorama/comparison \
+  data/panorama/gsplat_output_<first> data/panorama/gsplat_output_<second>
+```
+
 `mapping/benchmark/evaluate_sweep.sh` re-evaluates every run of such a sweep,
 or every `gsplat_output_*` run when given the workspace itself, from its final
 checkpoint with another `test_every`, without retraining, into
