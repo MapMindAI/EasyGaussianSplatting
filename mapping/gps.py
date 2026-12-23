@@ -325,7 +325,8 @@ def write_pose_priors(database_path, track, seconds_per_frame):
     Every face of a panorama is rendered about the same optical centre, so all
     of them take the frame's position.
 
-    These priors are recorded, not solved with: `pycolmap.global_mapping` reads
+    Matching reads these priors to limit how far apart retrieval pairs are, but
+    the map is not solved with them: `pycolmap.global_mapping` reads
     pose priors only for their gravity, and the position-prior bundle adjuster
     belongs to the incremental mapper. Georeferencing is `align_to_track`,
     which fits the solved map afterwards.

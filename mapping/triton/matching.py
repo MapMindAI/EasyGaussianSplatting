@@ -64,9 +64,8 @@ def _sequential_pairs(sequences, num_sequential):
 
 def _horizontal_positions(database):
     """Easting and northing by image id, for the images with a GPS prior."""
-    image_ids = {image.data_id: image.image_id for image in database.read_all_images()}
     return {
-        image_ids[prior.corr_data_id]: prior.position[:2]
+        prior.corr_data_id.id: prior.position[:2]
         for prior in database.read_all_pose_priors()
     }
 
@@ -108,9 +107,9 @@ def _retrieval_pairs(sequences, global_features, selection, positions):
         scores[(sequence_numbers[start:stop, None] == sequence_numbers) & (
             np.abs(indices[start:stop, None] - indices) <= selection.num_retrieval_excluded
         )] = -np.inf
-        scores[np.hypot(
-            eastings[start:stop, None] - eastings, northings[start:stop, None] - northings
-        ) > selection.max_retrieval_distance] = -np.inf
+        squared_distances = (eastings[start:stop, None] - eastings) ** 2 + (
+            northings[start:stop, None] - northings) ** 2
+        scores[squared_distances > selection.max_retrieval_distance ** 2] = -np.inf
         nearest = np.argpartition(-scores, kth, axis=1)[:, :selection.num_retrieval]
         rows = np.repeat(np.arange(start, stop), nearest.shape[1])
         others = nearest.ravel()

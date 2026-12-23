@@ -34,9 +34,9 @@ and solves the scene with global SfM (GLOMAP):
    and against its `--num-retrieval` nearest images by SALAD descriptor.
    Retrieval skips same-face images of the same video within
    `--num-retrieval-excluded` frames, which sequential matching already covers,
-   and images more than `--max-retrieval-distance` metres (default 100) apart
-   horizontally when both have GPS, which only look alike,
-   so what it contributes is revisits of a place from elsewhere in the capture. Faces are matched only against
+   so what it contributes is revisits of a place from elsewhere in the capture.
+   It also skips images more than `--max-retrieval-distance` metres (default
+   100) apart horizontally when both have GPS: they only look alike. Faces are matched only against
    themselves: 90-degree faces of one panorama do not overlap, and the rig, not
    a match, is what ties them together.
 4. **Global mapping** — `pycolmap.global_mapping` into `sparse/0/`. The cube
@@ -199,7 +199,8 @@ priors or map alignment.
 DJI writes a WGS84 fix per video frame into the SRT; Insta360 writes about one a
 second into LRV telemetry. Each fix is projected into the capture's UTM zone and written to `database.db` as a COLMAP
 position prior, one per image -- every face of a panorama shares its optical
-centre, so they share its position. Those priors are recorded, not solved with:
+centre, so they share its position. Matching reads those priors to limit how far
+apart retrieval pairs are, but the map is not solved with them:
 `pycolmap.global_mapping` reads pose priors only for their gravity, and the
 position-prior bundle adjuster belongs to the incremental mapper. What
 georeferences the map is the fit below.
