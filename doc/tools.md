@@ -356,7 +356,7 @@ The best parameters differ between captures. `mapping/benchmark/compare_paramete
 trains a workspace with each set in its `PARAMETER_SETS` over
 `config/gsplat_train_large.proto.txt`, one after another, into
 `<workspace>/parameter_comparison/<set>/`. The shipped sets vary `opacities_lr`,
-`min_opacity`, and `mcmc_detail_split_enabled`:
+`min_opacity`, and `sh_degree`, without detail-aware splitting:
 
 ```
 mapping/benchmark/compare_parameter_sets.sh data/panorama [field=value...] [trainer flags...]
@@ -372,7 +372,9 @@ the sets diverge most, and the training loss. Copy `index.html` and `images/`
 together. A set that failed is named and left out.
 
 `mapping/benchmark/comparison_report.py` writes the same page for any 2 to 8 runs
-with the same held-out images and saved renders, without reading their PLYs:
+with the same held-out images and saved renders, without reading their PLYs. The
+settings come from `cfg.yml` where it differs from `cfg.proto.txt`, as a trainer
+flag changes only the former:
 
 ```
 python3 -m mapping.benchmark.comparison_report data/panorama/comparison \

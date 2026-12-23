@@ -30,6 +30,9 @@ def write_run(run_dir, error, opacities_lr, images=("front/000000.jpg", "down/00
         Image.fromarray(pixels).save(run_dir / f"renders/val_step99_{index:04d}.png")
     (run_dir / "cfg.proto.txt").write_text(
         f"refine_stop_iter: 70\nopacities_lr: {opacities_lr}\nbackground_color {{\n  red: 1.0\n}}\n")
+    (run_dir / "cfg.yml").write_text(
+        f"max_steps: 100\nopacities_lr: {opacities_lr}\nresult_dir: {run_dir}\n"
+        "strategy: !!python/object:gsplat.strategy.mcmc.MCMCStrategy\n  refine_stop_iter: 70\n")
     run_dir.with_name(f"{run_dir.name}.log").write_text(
         "it/s]Step 20: Relocated 1000000 GSs. Now\nDetail-aware split: split 500000, relocated 1\n"
         "Step 40: Relocated 2000000 GSs.\n")
@@ -64,6 +67,20 @@ def test_report_compares_finished_runs(tmp_path):
     assert "@@DATA" not in page
     names = {path.name for path in (output_dir / "images").iterdir()}
     assert {"view000_truth.jpg", "view001_1.jpg", "view000_difference_0_1.jpg", "crop001_0.jpg"} <= names
+
+
+def test_trainer_configuration_wins(tmp_path):
+    run_dir = write_run(tmp_path / "run", 5, 0.005)
+    (run_dir / "cfg.proto.txt").write_text(
+        "iterations: 80000\nopacities_lr: 0.005\nmin_opacity: 0.01\n"
+        "mcmc_detail_split_offset: 0.45\nmcmc_prune_every: 0\n")
+    (run_dir / "cfg.yml").write_text(
+        "max_steps: 2000\nopacities_lr: 0.002\nresult_dir: /run\npacked: false\n"
+        "strategy: !!python/object:gsplat.strategy.mcmc.MCMCStrategy\n"
+        "  min_opacity: 0.01\n  detail_split_offset: 0.44999998807907104\n")
+    assert comparison_report.read_configuration(run_dir) == {
+        "iterations": "2000", "opacities_lr": "0.002", "min_opacity": "0.01",
+        "mcmc_detail_split_offset": "0.45", "mcmc_prune_every": "0", "packed": "false"}
 
 
 def test_report_needs_two_finished_runs(tmp_path):

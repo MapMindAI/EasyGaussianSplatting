@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare training runs of one workspace in an HTML page: scores, renders, and settings.
 
-Reads each run's stats/, renders/, tb/, cfg.proto.txt, and <run>.log, never its PLY.
+Reads each run's stats/, renders/, tb/, cfg.proto.txt, cfg.yml, and <run>.log, never its PLY.
 """
 
 import argparse
@@ -15,10 +15,14 @@ from multiprocessing import Pool
 from pathlib import Path
 
 import numpy as np
+import yaml
 from PIL import Image
 
 from mapping.benchmark.summarize_gsplat_sweep import (
+    IGNORED_PARAMETERS,
     MISSING,
+    TagTolerantLoader,
+    flatten_parameters,
     format_duration,
     latest_step_file,
     read_json,
@@ -27,6 +31,12 @@ from mapping.benchmark.summarize_gsplat_sweep import (
 
 TEMPLATE_PATH = Path(__file__).with_name("comparison_report.html")
 MAXIMUM_RUNS = 8  # The page's line colours.
+# simple_trainer's names for JobParameters fields, besides mcmc_ prefixes.
+TRAINER_FIELD_NAMES = {
+    "max_steps": "iterations",
+    "opacity_reg": "opacity_reg_weight",
+    "scale_reg": "scale_reg_weight",
+}
 SIDE_FACES = ("back", "front", "left", "right")
 # (label, key, digits, higher is better)
 METRICS = (("PSNR", "psnr", 2, True), ("SSIM", "ssim", 3, True), ("LPIPS", "lpips", 3, False))
@@ -44,9 +54,30 @@ def is_finished(run_dir):
     )
 
 
-def read_configuration(path):
-    """cfg.proto.txt names every field on its own line, zeros included."""
-    return dict(re.findall(r"^\s*(\w+): (.+)$", path.read_text(), re.MULTILINE))
+def format_setting(value):
+    if isinstance(value, bool):
+        return str(value).lower()
+    return f"{value:g}" if isinstance(value, float) else str(value)
+
+
+def read_configuration(run_dir):
+    """cfg.proto.txt's fields, with the trainer's own cfg.yml winning.
+
+    A trainer flag such as --opacities_lr overrides a field in cfg.yml only.
+    """
+    # Every field is on its own line, zeros included; older runs' fields may be renamed since.
+    text = (run_dir / "cfg.proto.txt").read_text()
+    configuration = dict(re.findall(r"^\s*(\w+): (.+)$", text, re.MULTILINE))
+    trainer = yaml.load((run_dir / "cfg.yml").read_text(), Loader=TagTolerantLoader)
+    for path, value in flatten_parameters(trainer).items():
+        name = path.rsplit(".", 1)[-1]
+        if name in IGNORED_PARAMETERS or name == "step_post_backward":
+            continue
+        name = TRAINER_FIELD_NAMES.get(name, name)
+        if f"mcmc_{name}" in configuration:
+            name = f"mcmc_{name}"
+        configuration[name] = format_setting(value)
+    return configuration
 
 
 def differing_fields(configurations):
@@ -105,7 +136,7 @@ def read_run(run_dir):
         ).get("ellipse_time"),
         "relocated": relocated,
         "split": split,
-        "configuration": read_configuration(run_dir / "cfg.proto.txt"),
+        "configuration": read_configuration(run_dir),
         "loss": read_loss_curve(run_dir),
     }
 
@@ -269,6 +300,7 @@ def build_report(output_dir, run_dirs):
         ["Gaussians relocated in total", *(format_count(run["relocated"]) for run in runs)],
         ["Gaussians split in total", *(format_count(run["split"]) for run in runs)],
     ]
+    refine_stops = {run["configuration"].get("refine_stop_iter") for run in runs}
     data = {
         "title": f"{output_dir.resolve().parent.name}: parameter comparison",
         "runs": [run["name"] for run in runs],
@@ -284,7 +316,7 @@ def build_report(output_dir, run_dirs):
         "crops": crops,
         "faces": face_rows(faces, scores),
         "loss": [run["loss"] for run in runs],
-        "refine_stop": int(runs[0]["configuration"].get("refine_stop_iter", 0)),
+        "refine_stop": int(refine_stops.pop() or 0) if len(refine_stops) == 1 else 0,
         "configuration": differing_fields([run["configuration"] for run in runs]),
     }
     report_path = output_dir / "index.html"

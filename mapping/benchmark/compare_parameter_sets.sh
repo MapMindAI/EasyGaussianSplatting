@@ -18,8 +18,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/sweep_common.sh"
 # "<name> field=value..." over config/gsplat_train_large.proto.txt.
 PARAMETER_SETS=(
   "fast_opacity opacities_lr=0.005 min_opacity=0.01 mcmc_detail_split_enabled=false"
-  "slow_opacity_split opacities_lr=0.001 min_opacity=0.005 mcmc_detail_split_enabled=true"
+  "medium_opacity opacities_lr=0.002 min_opacity=0.005 mcmc_detail_split_enabled=false"
   "slow_opacity opacities_lr=0.001 min_opacity=0.005 mcmc_detail_split_enabled=false"
+  "slow_opacity_view_dependent opacities_lr=0.001 min_opacity=0.005 sh_degree=2 mcmc_detail_split_enabled=false"
 )
 start_sweep parameter_comparison "${WORKSPACE_ARGUMENT}" "${REPO_ROOT}/config/gsplat_train_large.proto.txt"
 SWEEP_RUN_COUNT=${#PARAMETER_SETS[@]}
