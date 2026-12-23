@@ -1,4 +1,4 @@
-"""Pair selection and LightGlue matching into a COLMAP database.
+"""Pair selection and matching into a COLMAP database.
 
 Sequential pairs cover each cube face's own neighbourhood in capture order;
 retrieval pairs cover revisits from elsewhere in the capture. A pair selected
@@ -20,7 +20,7 @@ from common.progress import map_with_progress
 
 from ..panorama_database import parse_image_name
 from .extraction import GLOBAL_FEATURES_FILENAME, read_global_features
-from .clients import LocalFeatures
+from .clients import LocalFeatures, MatchImage
 
 
 # Pairs written per database commit.
@@ -164,38 +164,36 @@ def match_features(workspace_path, matcher, selection, video_starts, num_threads
 
         # Read once rather than per pair from the worker threads: on a network
         # mount an image's read outside a transaction takes over 100 ms.
-        features = {}
+        match_images = {}
         with pycolmap.DatabaseTransaction(database):
             for image_id in tqdm(
                 sorted({image_id for pair in pairs for image_id in pair}),
                 desc="Reading features",
             ):
-                features[image_id] = LocalFeatures(
-                    keypoints=database.read_keypoints(image_id)[:, :2].astype(np.float64),
-                    descriptors=np.asarray(
-                        database.read_descriptors(image_id).to_float().data
+                image = images[image_id]
+                camera = cameras[image.camera_id]
+                match_images[image_id] = MatchImage(
+                    image.name,
+                    (camera.width, camera.height),
+                    LocalFeatures(
+                        keypoints=database.read_keypoints(image_id)[:, :2].astype(np.float64),
+                        descriptors=np.asarray(
+                            database.read_descriptors(image_id).to_float().data
+                        ),
                     ),
                 )
 
         def match(pair):
-            image_id1, image_id2 = pair
-            features1 = features[image_id1]
-            features2 = features[image_id2]
-            camera1 = cameras[images[image_id1].camera_id]
-            camera2 = cameras[images[image_id2].camera_id]
-            matches = matcher.match(
-                features1,
-                (camera1.width, camera1.height),
-                features2,
-                (camera2.width, camera2.height),
-            )
+            image1, image2 = (match_images[image_id] for image_id in pair)
+            camera1, camera2 = (cameras[images[image_id].camera_id] for image_id in pair)
+            matches = matcher.match(image1, image2)
             if len(matches) == 0:
                 return None
             two_view_geometry = pycolmap.estimate_two_view_geometry(
                 camera1,
-                features1.keypoints,
+                image1.features.keypoints,
                 camera2,
-                features2.keypoints,
+                image2.features.keypoints,
                 matches,
                 two_view_geometry_options,
             )

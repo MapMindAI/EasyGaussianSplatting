@@ -2,8 +2,8 @@
 """Reconstruct a panorama video with learned features and global SfM.
 
 Four stages into one workspace: a cube-map rig database, SuperPoint/SALAD
-extraction, LightGlue matching, and `pycolmap.global_mapping`. The first three
-pick up where a previous run stopped rather than redoing their work; the
+extraction, LightGlue or FlexGlue matching, and `pycolmap.global_mapping`. The
+first three pick up where a previous run stopped rather than redoing their work; the
 mapping always reruns. `--stage` runs one stage alone, so each can run in its
 own process. The result is a cube-map reconstruction gsplat can train on
 directly.
@@ -25,12 +25,19 @@ from .triton.endpoint import add_endpoint_argument, optional_endpoint
 from .triton.extraction import GLOBAL_FEATURES_FILENAME, extract_features
 from .triton.matching import PairSelection, match_features
 from .triton.clients import (
-    FeatureMatcher,
+    FlexGlueMatcher,
     GlobalFeatureExtractor,
+    LightGlueMatcher,
     LocalFeatureExtractor,
 )
 from . import gps
-from .image_records import RECORDS_DIRECTORY, image_record_path, image_records, point_colors
+from .image_records import (
+    RECORDS_DIRECTORY,
+    decode,
+    image_record_path,
+    image_records,
+    point_colors,
+)
 from .panorama_database import (
     DEFAULT_FACES,
     FACE_AXES,
@@ -48,6 +55,10 @@ from .panorama_database import (
 _ROTATION_AVERAGING_REWEIGHTING = (
     pycolmap.RotationAveragingReweighting.INLIER_MATCH_COUNT
 )
+
+
+# Each matcher's default match score threshold.
+MATCH_THRESHOLDS = {"lightglue": 0.2, "flexglue": 0.1}
 
 
 def build_global_mapper_options():
@@ -261,7 +272,7 @@ def capture_tracks(videos, video_fixes):
 
 def run_pipeline(workspace_path, triton_url, selection, frame_rate=2.0,
                  face_size=None, faces=DEFAULT_FACES, keypoint_threshold=0.015,
-                 match_threshold=0.2, num_threads=8, stage="all"):
+                 matcher="lightglue", match_threshold=None, num_threads=8, stage="all"):
     """Reconstructs all MP4 videos under `workspace_path` into `sparse/0/`,
     inferring on Triton at `triton_url`, or in-process when it is empty.
     `stage` "all" runs every stage, else only "database", "extraction",
@@ -273,13 +284,8 @@ def run_pipeline(workspace_path, triton_url, selection, frame_rate=2.0,
     if stage in ("all", "extraction"):
         run_extraction_stage(workspace_path, triton_url, keypoint_threshold, num_threads)
     if stage in ("all", "matching"):
-        logging.info("Stage 3/4: matching")
-        videos = sampled_videos(discover_required_videos(workspace_path), frame_rate)
-        match_features(
-            workspace_path,
-            FeatureMatcher(triton_url, match_threshold),
-            selection,
-            [video.start_frame_index for video in videos],
+        run_matching_stage(
+            workspace_path, triton_url, selection, frame_rate, matcher, match_threshold,
             num_threads,
         )
     if stage in ("all", "mapping"):
@@ -328,6 +334,28 @@ def run_extraction_stage(workspace_path, triton_url, keypoint_threshold, num_thr
         )
 
 
+def run_matching_stage(workspace_path, triton_url, selection, frame_rate, matcher,
+                       match_threshold, num_threads):
+    logging.info(f"Stage 3/4: {matcher} matching")
+    videos = sampled_videos(discover_required_videos(workspace_path), frame_rate)
+    if match_threshold is None:
+        match_threshold = MATCH_THRESHOLDS[matcher]
+    with image_records(workspace_path / RECORDS_DIRECTORY) as records:
+        if matcher == "flexglue":
+            feature_matcher = FlexGlueMatcher(
+                triton_url, lambda name: decode(records.read(name)), match_threshold
+            )
+        else:
+            feature_matcher = LightGlueMatcher(triton_url, match_threshold)
+        match_features(
+            workspace_path,
+            feature_matcher,
+            selection,
+            [video.start_frame_index for video in videos],
+            num_threads,
+        )
+
+
 def run_mapping_stage(workspace_path, frame_rate):
     # The GPS the database stage wrote to the face records, read without
     # touching the database.
@@ -361,8 +389,13 @@ def main():
                              f"(default: {','.join(DEFAULT_FACES)})")
     parser.add_argument("--keypoint-threshold", type=float, default=0.015,
                         help="SuperPoint detection score threshold (default: 0.015)")
-    parser.add_argument("--match-threshold", type=float, default=0.2,
-                        help="LightGlue match score threshold (default: 0.2)")
+    parser.add_argument("--matcher", choices=tuple(MATCH_THRESHOLDS), default="lightglue",
+                        help="model matching the SuperPoint keypoints; pairs already "
+                             "matched are kept, whichever matched them (default: lightglue)")
+    parser.add_argument("--match-threshold", type=float,
+                        help="match score threshold (default: "
+                             f"{MATCH_THRESHOLDS['lightglue']} for lightglue, "
+                             f"{MATCH_THRESHOLDS['flexglue']} for flexglue)")
     parser.add_argument("--num-sequential", type=int, default=PairSelection.num_sequential,
                         help="same-face images ahead of each image to match "
                              f"(default: {PairSelection.num_sequential})")
@@ -379,7 +412,7 @@ def main():
                         choices=("all", "database", "extraction", "matching", "mapping"),
                         help="database: cube-map images, database, and GPS; "
                              "extraction: SuperPoint/SALAD features; "
-                             "matching: pair selection and LightGlue; "
+                             "matching: pair selection and --matcher; "
                              "mapping: global mapping of a matched database "
                              "(default: all)")
     args = parser.parse_args()
@@ -397,6 +430,7 @@ def main():
         face_size=args.face_size,
         faces=parse_faces(args.faces),
         keypoint_threshold=args.keypoint_threshold,
+        matcher=args.matcher,
         match_threshold=args.match_threshold,
         num_threads=args.num_threads,
         stage=args.stage,

@@ -29,7 +29,7 @@ and solves the scene with global SfM (GLOMAP):
    runs on the face downscaled to 960 pixels and the keypoints are scaled back,
    so `--face-size` sets the stored resolution rather than the detector's. Each
    image keeps its 512 strongest detections, LightGlue's exported input size.
-3. **Matching** — LightGlue over two sets of candidate pairs: each image
+3. **Matching** — [LightGlue or FlexGlue](#choosing-the-matcher) over two sets of candidate pairs: each image
    against the next `--num-sequential` images of the same cube face and video,
    and against its `--num-retrieval` nearest images by SALAD descriptor.
    Retrieval skips same-face images of the same video within
@@ -56,10 +56,24 @@ model. Database creation shows a progress bar for each video. A changed
 sample count rebuilds the database and global-descriptor sidecar; stages 2 and
 3 otherwise write into the same `database.db` that stage 1 builds.
 
+## Choosing the matcher
+
+`--matcher` selects what matches the SuperPoint keypoints: `lightglue` (the
+default) compares their descriptors, `flexglue` ignores those and matches
+through dense features of both images. Changing the matcher needs no new
+extraction. `--match-threshold` overrides the matcher's default score threshold.
+
+Matching keeps the pairs `database.db` already holds, whichever matcher made
+them. To compare matchers, use a workspace copied before its matching stage.
+
+FlexGlue is the heavier model. It decodes the images again, keeps the features
+of 256 of them in about 1 GB of memory, and sends 8 MB per pair to Triton, so a
+remote server needs a fast network.
+
 ## Serving the models
 
 Without `--triton-url` or `TRITON_URL`, the pipeline runs the `superpoint`,
-`lightglue`, and `salad` ONNX models from
+`lightglue` or `flexglue_*`, and `salad` ONNX models from
 `third_party/EasyTensorRT/model_repository/` in-process with ONNX Runtime, on
 CUDA when available. The submodule keeps them in Git LFS, so run
 `git lfs pull` in it if they are pointers. Triton instead serves many clients at once and can use
@@ -76,7 +90,7 @@ docker run --gpus all --rm --name tritonserver -p 8011:8001 \
 ```
 
 The submodule carries the model weights, so expect the checkout to be around
-800 MB.
+700 MB.
 
 The submodule's own `run_server_onnx.sh` publishes Triton's standard gRPC port
 8001, which is often already taken; the command above is that script with the
@@ -106,7 +120,8 @@ reconstruction. Every MP4 under it is sampled into one cube-map rig.
 keeps the panorama's angular resolution — and `--faces` to all six. Drop `down`
 to leave out the nadir, which mostly shows whoever is carrying the rig. The face
 list must contain `front`, the rig's reference sensor. `--num-sequential`, `--num-retrieval`, and
-`--num-retrieval-excluded` tune pair selection; `--help` lists everything.
+`--num-retrieval-excluded` tune pair selection, and `--matcher flexglue`
+[replaces LightGlue](#choosing-the-matcher); `--help` lists everything.
 
 Inside the container, `scripts/run_panorama_mapping.sh <workspace> [output_size]
 [mapping_pipeline flags...]` first stitches every INSV under the workspace to

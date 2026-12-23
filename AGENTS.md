@@ -36,11 +36,11 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── sweep_common.sh       # Run step of the gsplat_train.sh sweeps.
 │   │   ├── summarize_gsplat_sweep_test.py # Report sections and PLY geometry.
 │   ├── triton/                   # Everything served by Triton.
-│   │   ├── clients.py      # SuperPoint/LightGlue/SALAD/DA3 clients.
-│   │   ├── onnx_models.py        # SuperPoint/LightGlue/SALAD in-process when no Triton URL is given.
-│   │   ├── onnx_models_test.py   # SALAD input and SuperPoint keypoint scaling.
+│   │   ├── clients.py      # SuperPoint/LightGlue/FlexGlue/SALAD/DA3 clients.
+│   │   ├── onnx_models.py        # SuperPoint/LightGlue/FlexGlue/SALAD in-process when no Triton URL is given.
+│   │   ├── onnx_models_test.py   # SALAD and FlexGlue inputs and SuperPoint keypoint scaling.
 │   │   ├── extraction.py         # Features into the database and its sidecar.
-│   │   ├── matching.py           # Pair selection and LightGlue matching.
+│   │   ├── matching.py           # Pair selection and LightGlue or FlexGlue matching.
 │   │   ├── matching_test.py      # Pair selection within one video.
 │   │   ├── segment_people.py     # Person and sky masks for the training images.
 │   │   └── segment_people_test.py # Mask helpers and the sky toggle.
