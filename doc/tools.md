@@ -352,6 +352,24 @@ Trainer flags after the axes, such as `--cache_images`, go to every run; they
 are not part of the run names, so a finished run is not retrained when they
 change.
 
+`mapping/benchmark/report/comparison_report.py` compares 2 to 8 finished runs in
+an HTML page. Name the runs, or a workspace to compare every finished run
+directly under it:
+
+```
+python3 -m mapping.benchmark.report.comparison_report data/panorama
+python3 -m mapping.benchmark.report.comparison_report \
+  data/panorama/gsplat_output_<first> data/panorama/gsplat_output_<second>
+```
+
+It writes `index.html` and `images/` to `comparison_<YYYYmmdd_HHMMSS>/` beside the
+runs, or to `--output-dir`: scores, settings that differ, a slider over every
+held-out view with its error difference, full-resolution crops where the runs
+diverge most, and the training loss. Runs without a final evaluation and saved
+renders, such as a grid sweep's, or with other held-out images than most are left
+out and named. PLYs are never read. Settings come from `cfg.yml` where it differs
+from `cfg.proto.txt`, as a trainer flag changes only the former.
+
 `mapping/benchmark/evaluate_sweep.sh` re-evaluates every run of such a sweep,
 or every `gsplat_output_*` run when given the workspace itself, from its final
 checkpoint with another `test_every`, without retraining, into

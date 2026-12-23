@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Training comparison</title>
+<style>
+:root{color-scheme:light}
+body{font:16px/1.5 system-ui,sans-serif;color:#222;background:#fff;max-width:1160px;margin:32px auto;padding:0 20px}
+h1{font-size:28px}h2{margin-top:44px;font-size:21px}h3{font-size:16px;margin-bottom:8px}
+table{border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{padding:6px 14px 6px 0;border-bottom:1px solid #ddd;text-align:right}
+td:first-child,th:first-child{text-align:left}
+.scroll{overflow-x:auto}
+td:first-child{min-width:170px}
+.crops{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(180px,1fr);gap:8px;overflow-x:auto}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+figure{margin:0}img{width:100%;display:block}
+figcaption,.note{color:#555;font-size:14px}
+.slider{position:relative;touch-action:pan-y;cursor:ew-resize;user-select:none}
+.slider div{position:absolute;inset:0;clip-path:inset(0 50% 0 0)}
+.slider i{position:absolute;top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 3px #000;left:50%}
+.slider b{position:absolute;top:8px;background:#000a;color:#fff;padding:2px 8px;font-size:13px}
+select,button{font:inherit;padding:5px 10px;max-width:100%}
+svg text{font:12px system-ui;fill:#555}
+.legend span{margin-right:18px}.legend i{display:inline-block;width:20px;height:3px;margin-right:6px;vertical-align:middle}
+@media(max-width:700px){.pair{grid-template-columns:1fr}}
+</style>
+<h1 id="title"></h1>
+<p id="summary"></p>
+<p class="note" id="notes"></p>
+<div class="scroll"><table id="scores"></table></div>
+<p class="note">In brackets: the number of views where the run scores best. Each run is a single training, so small differences may be noise.</p>
+
+<h2>Settings that differ</h2>
+<div class="scroll"><table id="configuration"></table></div>
+
+<h2>Rendered comparison</h2>
+<p>Drag across the left image to compare two runs. On the right, red marks pixels where the second run has more error and blue where it has less.</p>
+<p><select id="pair" aria-label="Runs to compare"></select>
+<button id="previous">Previous</button> <select id="view" aria-label="Held-out view"></select> <button id="next">Next</button></p>
+<p class="note" id="viewScores"></p>
+<div class="pair">
+<div class="slider" id="slider"><img id="second" alt="Second run"><div id="clip"><img id="first" alt="First run"></div><i id="handle"></i><b id="firstLabel" style="left:8px"></b><b id="secondLabel" style="right:8px"></b></div>
+<figure><img id="difference" alt="Error difference"></figure>
+</div>
+<details><summary>Ground truth for this view</summary><img id="truth" alt="Ground truth" style="max-width:640px"></details>
+
+<h2>Full-resolution crops</h2>
+<p>The areas where the runs' errors differ most, so not typical ones.</p>
+<div id="crops"></div>
+
+<h2>Scores by image folder</h2>
+<div class="scroll"><table id="faces"></table></div>
+
+<div id="lossSection">
+<h2>Training L1 loss</h2>
+<p class="legend" id="legend"></p>
+<svg id="chart" viewBox="0 0 900 320" width="100%" role="img" aria-label="Training L1 loss of each run"></svg>
+<div class="note" id="tip" style="min-height:22px">Hover over the chart for values.</div>
+<details><summary>Loss table</summary><div class="scroll"><table id="lossTable"></table></div></details>
+</div>
+<script>
+const data = @@DATA;
+const COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+const $ = id => document.getElementById(id);
+const {runs, views} = data;
+
+function element(tag, properties = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), properties);
+  node.append(...children);
+  return node;
+}
+function fillTable(id, headings, rows) {
+  $(id).replaceChildren(
+    element('tr', {}, ...headings.map(text => element('th', {}, ...text.split(/(?<=_)/).flatMap(part => [part, element('wbr')])))),
+    ...rows.map(row => element('tr', {}, ...row.map(cell => element('td', {}, cell)))));
+}
+
+document.title = $('title').textContent = data.title;
+$('summary').textContent = 'Best average: ' + data.scores.slice(0, 3)
+  .map(row => `${row.label.split(' ')[0]} ${runs[row.best]} (${row.values[row.best]})`).join('; ') + '.';
+$('notes').textContent = `Averages over the same ${views.length} held-out views.`
+  + (data.left_out.length ? ` Left out: ${data.left_out.join(', ')}.` : '')
+  + (data.different_truth ? ` Warning: the ground truth differs between runs in ${data.different_truth} views, so scores are not directly comparable.` : '');
+fillTable('scores', ['', ...runs], [
+  ...data.scores.map(row => [row.label, ...row.values.map((value, run) =>
+    element('span', {}, run === row.best ? element('b', {textContent: value}) : value, ` (${row.wins[run]})`))]),
+  ...data.facts]);
+fillTable('configuration', ['Field', ...runs], data.configuration);
+fillTable('faces', ['Folder (views)', ...runs.map(run => `PSNR ${run}`), ...runs.map(run => `LPIPS ${run}`)], data.faces);
+
+const image = (kind, index, name) => `images/${kind}${String(index).padStart(3, '0')}_${name}.jpg`;
+$('crops').append(...data.crops.flatMap(index => [
+  element('h3', {textContent: views[index].name}),
+  element('div', {className: 'crops'}, ...[['truth', 'Ground truth'], ...runs.entries()].map(([name, caption]) =>
+    element('figure', {}, element('img', {loading: 'lazy', alt: caption, src: image('crop', index, name)}),
+      element('figcaption', {textContent: caption}))))]));
+
+runs.forEach((first, a) => runs.slice(a + 1).forEach((second, offset) =>
+  $('pair').add(new Option(`${first} vs ${second}`, `${a} ${a + 1 + offset}`))));
+const selectedPair = () => $('pair').value.split(' ').map(Number);
+function listViews() {
+  const [a, b] = selectedPair(), current = $('view').value;
+  const gain = index => views[index].psnr[b] - views[index].psnr[a];
+  $('view').replaceChildren(...views.map((_, index) => index).sort((x, y) => gain(y) - gain(x))
+    .map(index => new Option(`${views[index].name}  (${gain(index) > 0 ? '+' : ''}${gain(index).toFixed(2)} dB)`, index)));
+  if (current) $('view').value = current;
+  showView();
+}
+function showView() {
+  const [a, b] = selectedPair(), index = $('view').value, view = views[index];
+  $('first').src = image('view', index, a);
+  $('second').src = image('view', index, b);
+  $('difference').src = image('view', index, `difference_${a}_${b}`);
+  $('truth').src = image('view', index, 'truth');
+  $('firstLabel').textContent = runs[a];
+  $('secondLabel').textContent = runs[b];
+  $('viewScores').textContent = runs.map((run, k) => `${run}: PSNR ${view.psnr[k].toFixed(2)}, LPIPS ${view.lpips[k].toFixed(3)}`).join('. ')
+    + '. Views are listed from the second run’s largest PSNR gain to its largest loss.';
+}
+function step(offset) {
+  $('view').selectedIndex = ($('view').selectedIndex + offset + views.length) % views.length;
+  showView();
+}
+$('pair').onchange = listViews;
+$('view').onchange = showView;
+$('previous').onclick = () => step(-1);
+$('next').onclick = () => step(1);
+listViews();
+$('slider').onpointermove = $('slider').onpointerdown = event => {
+  const box = $('slider').getBoundingClientRect();
+  const percent = Math.max(0, Math.min(100, (event.clientX - box.left) / box.width * 100));
+  $('clip').style.clipPath = `inset(0 ${100 - percent}% 0 0)`;
+  $('handle').style.left = percent + '%';
+};
+$('slider').ondragstart = () => false;
+
+const points = data.loss.flat();
+if (!points.length) $('lossSection').hidden = true;
+else {
+  const lastStep = Math.max(...points.map(point => point[0])), highest = Math.max(...points.map(point => point[1])) * 1.05;
+  const x = value => 50 + value / lastStep * 830, y = value => 280 - value / highest * 260;
+  let marks = '';
+  for (let k = 0; k <= 4; k++) {
+    const loss = highest * k / 4, at = lastStep * k / 4;
+    marks += `<line x1="50" x2="880" y1="${y(loss)}" y2="${y(loss)}" stroke="#e5e5e5"/><text x="42" y="${y(loss) + 4}" text-anchor="end">${loss.toFixed(3)}</text>`
+      + `<text x="${x(at)}" y="300" text-anchor="middle">${Math.round(at).toLocaleString('en')}</text>`;
+  }
+  if (data.refine_stop > 0 && data.refine_stop < lastStep)
+    marks += `<line x1="${x(data.refine_stop)}" x2="${x(data.refine_stop)}" y1="20" y2="280" stroke="#999" stroke-dasharray="4 4"/><text x="${x(data.refine_stop) - 6}" y="30" text-anchor="end">refinement stops</text>`;
+  data.loss.forEach((curve, k) => marks += `<polyline fill="none" stroke="${COLORS[k]}" stroke-width="2" points="${curve.map(point => x(point[0]) + ',' + y(point[1])).join(' ')}"/>`);
+  $('chart').innerHTML = marks + '<line id="cursor" y1="20" y2="280" stroke="#555" visibility="hidden"/>';
+  $('legend').append(...runs.map((run, k) => {
+    const swatch = element('i');
+    swatch.style.background = COLORS[k];
+    return element('span', {}, swatch, run);
+  }));
+  const steps = [...new Set(points.map(point => point[0]))].sort((a, b) => a - b);
+  const lossAt = (curve, at) => curve.find(point => point[0] === at)?.[1].toFixed(4) ?? '—';
+  fillTable('lossTable', ['Around step', ...runs], steps.map(at => [at.toLocaleString('en'), ...data.loss.map(curve => lossAt(curve, at))]));
+  $('chart').onpointermove = event => {
+    const box = $('chart').getBoundingClientRect();
+    const pointer = ((event.clientX - box.left) / box.width * 900 - 50) / 830 * lastStep;
+    const at = steps.reduce((a, b) => Math.abs(b - pointer) < Math.abs(a - pointer) ? b : a);
+    for (const name of ['x1', 'x2']) $('cursor').setAttribute(name, x(at));
+    $('cursor').setAttribute('visibility', 'visible');
+    $('tip').textContent = `Around step ${at.toLocaleString('en')}: ` + runs.map((run, k) => `${run} ${lossAt(data.loss[k], at)}`).join('; ');
+  };
+}
+</script>
+</html>
