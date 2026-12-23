@@ -142,6 +142,9 @@ The workspace ends up holding `records/`, `database.db`,
 come from the records. Segmentation, depth, and training read them too, and
 write the masks and depths into `records/segmentations/` and `records/depths/`.
 
+`record.Image.meta` holds optional `META` metadata; its optional `int64 timestamp`
+is the capture time in Unix nanoseconds (UTC). Current writers leave it unset.
+
 ## Leaving images out of training
 
 `python3 -m mapping.image_selection <workspace>` reads `sparse/0/` and lists
