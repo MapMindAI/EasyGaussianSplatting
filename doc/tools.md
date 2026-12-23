@@ -352,34 +352,23 @@ Trainer flags after the axes, such as `--cache_images`, go to every run; they
 are not part of the run names, so a finished run is not retrained when they
 change.
 
-The best parameters differ between captures. `mapping/benchmark/compare_parameter_sets.sh`
-trains a workspace with each set in its `PARAMETER_SETS` over
-`config/gsplat_train_large.proto.txt`, one after another, into
-`<workspace>/parameter_comparison/<set>/`. The shipped sets vary `opacities_lr`,
-`min_opacity`, and `sh_degree`, without detail-aware splitting:
+`mapping/benchmark/report/comparison_report.py` compares 2 to 8 finished runs in
+an HTML page. Name the runs, or a workspace to compare every finished run
+directly under it:
 
 ```
-mapping/benchmark/compare_parameter_sets.sh data/panorama [field=value...] [trainer flags...]
-```
-
-Extra fields and flags go to every run. A rerun skips finished sets and
-continues with the rest. `PARAMETER_SETS` takes 2 to 8 sets. Before training, it
-stops if a trained set's parameters, extra fields included, have changed: rename
-the set or delete its directory. Changed trainer flags are not detected. It then
-writes `parameter_comparison/index.html`: scores, settings that differ, a slider
-over every held-out view with its error difference, full-resolution crops where
-the sets diverge most, and the training loss. Copy `index.html` and `images/`
-together. A set that failed is named and left out.
-
-`mapping/benchmark/comparison_report.py` writes the same page for any 2 to 8 runs
-with the same held-out images and saved renders, without reading their PLYs. The
-settings come from `cfg.yml` where it differs from `cfg.proto.txt`, as a trainer
-flag changes only the former:
-
-```
-python3 -m mapping.benchmark.comparison_report data/panorama/comparison \
+python3 -m mapping.benchmark.report.comparison_report data/panorama
+python3 -m mapping.benchmark.report.comparison_report \
   data/panorama/gsplat_output_<first> data/panorama/gsplat_output_<second>
 ```
+
+It writes `index.html` and `images/` to `comparison_<YYYYmmdd_HHMMSS>/` beside the
+runs, or to `--output-dir`: scores, settings that differ, a slider over every
+held-out view with its error difference, full-resolution crops where the runs
+diverge most, and the training loss. Runs without a final evaluation and saved
+renders, such as a grid sweep's, or with other held-out images than most are left
+out and named. PLYs are never read. Settings come from `cfg.yml` where it differs
+from `cfg.proto.txt`, as a trainer flag changes only the former.
 
 `mapping/benchmark/evaluate_sweep.sh` re-evaluates every run of such a sweep,
 or every `gsplat_output_*` run when given the workspace itself, from its final

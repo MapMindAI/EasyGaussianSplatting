@@ -31,15 +31,14 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 ├── doc/                          # Pipeline, tooling, and training guides.
 ├── mapping/
 │   ├── benchmark/                # Parameter sweeps and their Markdown report.
-│   │   ├── check_parameter_sets.py # Set count, names, and changed parameters, before training.
-│   │   ├── check_parameter_sets_test.py # Each rejected case and an unchanged rerun.
-│   │   ├── compare_parameter_sets.sh # Its parameter sets trained on one workspace, then their report.
-│   │   ├── comparison_report.py  # HTML comparison of finished runs, from comparison_report.html.
-│   │   ├── comparison_report_test.py # Scores, settings, images, and crop choice.
 │   │   ├── evaluate_sweep.sh     # Each run's checkpoint in a sweep or workspace evaluated with another test_every.
 │   │   ├── grid_sweep.sh         # gsplat_train.sh once per combination of field values.
 │   │   ├── sweep_common.sh       # Run step of the gsplat_train.sh sweeps.
 │   │   ├── summarize_gsplat_sweep_test.py # Report sections and PLY geometry.
+│   │   └── report/               # HTML comparison of finished runs (see §9).
+│   │       ├── comparison_report.py # Finds the runs, and writes the page and its images.
+│   │       ├── comparison_report.html # The page, filled in with the data.
+│   │       └── comparison_report_test.py # Run selection, scores, settings, images, and crop choice.
 │   ├── triton/                   # Everything served by Triton.
 │   │   ├── clients.py      # SuperPoint/LightGlue/SALAD/DA3 clients.
 │   │   ├── onnx_models.py        # SuperPoint/LightGlue/SALAD in-process when no Triton URL is given.
@@ -187,3 +186,19 @@ When proposing or reviewing a design, drop the bullet that starts with "this als
 ## 8. Name things fully; avoid abbreviations
 
 Prefer the unabbreviated English word for packages, directories, modules, types, and class / struct / field names. Keep the short form only when it's already standard (src, docs, id, unit suffixes like `_ns` / `_ms`, well-known initialisms like `xml` / `json` / `url`, and domain terms already standard in SLAM literature like `imu`, `ikfom`, `esdf`, `jps`). When in doubt, spell it out — a name that makes sense on first read beats one that saves three characters.
+
+## 9. Comparing training results
+
+Generate the comparison with the report tool; don't write a new one:
+
+```bash
+python3 -m mapping.benchmark.report.comparison_report <workspace>        # every finished run in it
+python3 -m mapping.benchmark.report.comparison_report <run> <run> [...]  # 2 to 8 chosen runs
+```
+
+* Run it from the repo root in the gsplat environment, or any Python with numpy, Pillow, PyYAML, and tensorboard. It needs no GPU.
+* The page lands beside the runs in `comparison_<YYYYmmdd_HHMMSS>/index.html`. Read what it prints: runs it left out, and why.
+* Never load the PLYs: they are gigabytes, often on a slow mount. Scores are in `<run>/stats/`, renders in `<run>/renders/` (ground truth left, render right).
+* Take settings from the page or `cfg.yml`; `cfg.proto.txt` misses trainer flags.
+* Only runs that differ in one setting show what that setting does. The depth and the code may also differ between dates: check `<run>.log`.
+* See [doc/tools.md](doc/tools.md) for what the page holds.

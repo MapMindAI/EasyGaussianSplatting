@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>Parameter comparison</title>
+<title>Training comparison</title>
 <style>
 :root{color-scheme:light}
 body{font:16px/1.5 system-ui,sans-serif;color:#222;background:#fff;max-width:1160px;margin:32px auto;padding:0 20px}
@@ -11,7 +11,8 @@ table{border-collapse:collapse;font-variant-numeric:tabular-nums}
 td,th{padding:6px 14px 6px 0;border-bottom:1px solid #ddd;text-align:right}
 td:first-child,th:first-child{text-align:left}
 .scroll{overflow-x:auto}
-.crops{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px}
+td:first-child{min-width:170px}
+.crops{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(180px,1fr);gap:8px;overflow-x:auto}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 figure{margin:0}img{width:100%;display:block}
 figcaption,.note{color:#555;font-size:14px}
@@ -28,7 +29,7 @@ svg text{font:12px system-ui;fill:#555}
 <p id="summary"></p>
 <p class="note" id="notes"></p>
 <div class="scroll"><table id="scores"></table></div>
-<p class="note">In brackets: the number of views where the run scores best. Each set was trained once, so small differences may be noise.</p>
+<p class="note">In brackets: the number of views where the run scores best. Each run is a single training, so small differences may be noise.</p>
 
 <h2>Settings that differ</h2>
 <div class="scroll"><table id="configuration"></table></div>
@@ -71,7 +72,7 @@ function element(tag, properties = {}, ...children) {
 }
 function fillTable(id, headings, rows) {
   $(id).replaceChildren(
-    element('tr', {}, ...headings.map(text => element('th', {textContent: text}))),
+    element('tr', {}, ...headings.map(text => element('th', {}, ...text.split(/(?<=_)/).flatMap(part => [part, element('wbr')])))),
     ...rows.map(row => element('tr', {}, ...row.map(cell => element('td', {}, cell)))));
 }
 
@@ -79,7 +80,7 @@ document.title = $('title').textContent = data.title;
 $('summary').textContent = 'Best average: ' + data.scores.slice(0, 3)
   .map(row => `${row.label.split(' ')[0]} ${runs[row.best]} (${row.values[row.best]})`).join('; ') + '.';
 $('notes').textContent = `Averages over the same ${views.length} held-out views.`
-  + (data.unfinished.length ? ` Left out because they did not finish: ${data.unfinished.join(', ')}.` : '')
+  + (data.left_out.length ? ` Left out: ${data.left_out.join(', ')}.` : '')
   + (data.different_truth ? ` Warning: the ground truth differs between runs in ${data.different_truth} views, so scores are not directly comparable.` : '');
 fillTable('scores', ['', ...runs], [
   ...data.scores.map(row => [row.label, ...row.values.map((value, run) =>

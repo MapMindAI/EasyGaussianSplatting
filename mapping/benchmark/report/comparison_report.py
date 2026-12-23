@@ -9,6 +9,8 @@ import csv
 import json
 import os
 import re
+from collections import Counter
+from datetime import datetime
 from functools import partial
 from itertools import combinations
 from multiprocessing import Pool
@@ -67,7 +69,10 @@ def read_configuration(run_dir):
     """
     # Every field is on its own line, zeros included; older runs' fields may be renamed since.
     text = (run_dir / "cfg.proto.txt").read_text()
-    configuration = dict(re.findall(r"^\s*(\w+): (.+)$", text, re.MULTILINE))
+    configuration = {
+        name: format_setting(yaml.safe_load(value))
+        for name, value in re.findall(r"^\s*(\w+): (.+)$", text, re.MULTILINE)
+    }
     trainer = yaml.load((run_dir / "cfg.yml").read_text(), Loader=TagTolerantLoader)
     for path, value in flatten_parameters(trainer).items():
         name = path.rsplit(".", 1)[-1]
@@ -128,6 +133,7 @@ def read_run(run_dir):
     relocated, split = read_refinement_counts(run_dir.with_name(f"{run_dir.name}.log"))
     return {
         "name": run_dir.name,
+        "images": tuple(row["image"] for row in scores),
         "scores": scores,
         "renders": renders,
         "gaussians": read_json(run_dir / "stats" / stats_name).get("num_GS"),
@@ -256,20 +262,44 @@ def format_count(value):
     return MISSING if value is None else f"{value / 1e6:.1f}M"
 
 
-def build_report(output_dir, run_dirs):
-    finished = [run_dir for run_dir in run_dirs if is_finished(run_dir)]
-    unfinished = [run_dir.name for run_dir in run_dirs if run_dir not in finished]
-    if unfinished:
-        print(f"Left out, without a final evaluation and its renders: {', '.join(unfinished)}")
-    if not 2 <= len(finished) <= MAXIMUM_RUNS:
-        raise SystemExit(f"Needs 2 to {MAXIMUM_RUNS} finished runs, got {len(finished)}")
+def find_runs(folders):
+    """Each folder that is a training run, and every run directly under one that is a workspace."""
+    run_dirs = []
+    for folder in folders:
+        if (folder / "cfg.proto.txt").exists():
+            run_dirs.append(folder)
+            continue
+        found = sorted(path.parent for path in folder.glob("*/cfg.proto.txt"))
+        if not found:
+            raise SystemExit(f"{folder} is neither a training run nor a workspace holding some")
+        run_dirs += found
+    return list(dict.fromkeys(run_dirs))
 
-    runs = [read_run(run_dir) for run_dir in finished]
-    names = [row["image"] for row in runs[0]["scores"]]
-    for run in runs[1:]:
-        if [row["image"] for row in run["scores"]] != names:
-            raise SystemExit(f"{run['name']} holds out other images than {runs[0]['name']}")
 
+def select_comparable(run_dirs):
+    """(runs to compare, why each other one is left out)."""
+    runs, left_out = [], []
+    for run_dir in run_dirs:
+        if is_finished(run_dir):
+            runs.append(read_run(run_dir))
+        else:
+            left_out.append(f"{run_dir.name} (no final evaluation with saved renders)")
+    held_out = Counter(run["images"] for run in runs)
+    if held_out:
+        images = held_out.most_common(1)[0][0]
+        left_out += [f"{run['name']} (other held-out images)" for run in runs if run["images"] != images]
+        runs = [run for run in runs if run["images"] == images]
+    return runs, left_out
+
+
+def build_report(run_dirs, output_dir):
+    runs, left_out = select_comparable(run_dirs)
+    print("Comparing:", *(run["name"] for run in runs), sep="\n  ")
+    if left_out:
+        print("Left out:", *left_out, sep="\n  ")
+    if not 2 <= len(runs) <= MAXIMUM_RUNS:
+        raise SystemExit(f"Name 2 to {MAXIMUM_RUNS} comparable runs, got {len(runs)}")
+    names = runs[0]["images"]
     faces = [os.path.dirname(name) for name in names]
 
     images_dir = output_dir / "images"
@@ -302,9 +332,9 @@ def build_report(output_dir, run_dirs):
     ]
     refine_stops = {run["configuration"].get("refine_stop_iter") for run in runs}
     data = {
-        "title": f"{output_dir.resolve().parent.name}: parameter comparison",
+        "title": f"{run_dirs[0].resolve().parent.name}: training comparison",
         "runs": [run["name"] for run in runs],
-        "unfinished": unfinished,
+        "left_out": left_out,
         "different_truth": sum(not view["same_truth"] for view in views),
         "scores": rows,
         "facts": facts,
@@ -329,10 +359,17 @@ def build_report(output_dir, run_dirs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output_dir", type=Path, help="receives index.html and images/")
-    parser.add_argument("run_dirs", type=Path, nargs="+", help="result directories of the runs")
+    parser.add_argument(
+        "folders", type=Path, nargs="+",
+        help="training runs, or a workspace to compare every finished run in")
+    parser.add_argument(
+        "--output-dir", type=Path,
+        help="default: comparison_<YYYYmmdd_HHMMSS> beside the first run")
     arguments = parser.parse_args()
-    build_report(arguments.output_dir, arguments.run_dirs)
+    run_dirs = find_runs([folder.resolve() for folder in arguments.folders])
+    output_dir = arguments.output_dir or (
+        run_dirs[0].parent / datetime.now().strftime("comparison_%Y%m%d_%H%M%S"))
+    build_report(run_dirs, output_dir)
 
 
 if __name__ == "__main__":

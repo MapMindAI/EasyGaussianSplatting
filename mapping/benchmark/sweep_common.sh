@@ -16,7 +16,8 @@ start_sweep() {
 }
 
 # Train ${SWEEP_DIR}/<name> from PARAMETERS_FILE and the given overrides, unless
-# it was already evaluated or failed before.
+# it was already evaluated or failed before. Its evaluation writes metrics only:
+# saving each render image takes seconds.
 # Usage: train_sweep_run <name> [field=value...]
 train_sweep_run() {
   local name="$1"
@@ -38,7 +39,7 @@ train_sweep_run() {
   echo "=== ${progress} ${name}"
   mkdir -p "${run_dir}"
   bash "${REPO_ROOT}/scripts/gsplat_train.sh" "${WORKSPACE_PATH}" "${PARAMETERS_FILE}" "${run_dir}" \
-    "$@" "${SWEEP_TRAINER_FLAGS[@]}" || status=$?
+    "$@" --skip_render_images "${SWEEP_TRAINER_FLAGS[@]}" || status=$?
   printf 'exit_status %d\nwall_seconds %d\n' \
     "${status}" "$((SECONDS - start_seconds))" >"${run_dir}/sweep_status.txt"
   if [ "${status}" -ne 0 ]; then

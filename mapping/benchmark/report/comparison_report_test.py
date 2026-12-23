@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from mapping.benchmark import comparison_report
+from mapping.benchmark.report import comparison_report
 
 SIZE = 64
 
@@ -40,13 +40,17 @@ def write_run(run_dir, error, opacities_lr, images=("front/000000.jpg", "down/00
 
 
 def test_report_compares_finished_runs(tmp_path):
-    good = write_run(tmp_path / "good", 5, 0.001)
-    bad = write_run(tmp_path / "bad", 20, 0.005)
-    output_dir = tmp_path / "capture" / "comparison"
-    data = comparison_report.build_report(output_dir, [good, bad, tmp_path / "failed"])
+    workspace = tmp_path / "capture"
+    good = write_run(workspace / "good", 5, 0.001)
+    bad = write_run(workspace / "bad", 20, 0.005)
+    training = workspace / "training"
+    training.mkdir()
+    output_dir = tmp_path / "comparison"
+    data = comparison_report.build_report([good, bad, training], output_dir)
 
-    assert data["title"] == "capture: parameter comparison"
-    assert (data["runs"], data["unfinished"]) == (["good", "bad"], ["failed"])
+    assert data["title"] == "capture: training comparison"
+    assert data["runs"] == ["good", "bad"]
+    assert data["left_out"] == ["training (no final evaluation with saved renders)"]
     assert data["configuration"] == [["opacities_lr", "0.001", "0.005"]]
     assert [row["best"] for row in data["scores"][:3:2]] == [0, 0]
     assert data["scores"][0]["values"] == ["25.00", "10.00"]
@@ -72,26 +76,48 @@ def test_report_compares_finished_runs(tmp_path):
 def test_trainer_configuration_wins(tmp_path):
     run_dir = write_run(tmp_path / "run", 5, 0.005)
     (run_dir / "cfg.proto.txt").write_text(
-        "iterations: 80000\nopacities_lr: 0.005\nmin_opacity: 0.01\n"
+        "iterations: 80000\nopacities_lr: 0.005\nmin_opacity: 0.01\nscale_ratio: 5.0\n"
         "mcmc_detail_split_offset: 0.45\nmcmc_prune_every: 0\n")
     (run_dir / "cfg.yml").write_text(
         "max_steps: 2000\nopacities_lr: 0.002\nresult_dir: /run\npacked: false\n"
         "strategy: !!python/object:gsplat.strategy.mcmc.MCMCStrategy\n"
         "  min_opacity: 0.01\n  detail_split_offset: 0.44999998807907104\n")
     assert comparison_report.read_configuration(run_dir) == {
-        "iterations": "2000", "opacities_lr": "0.002", "min_opacity": "0.01",
+        "iterations": "2000", "opacities_lr": "0.002", "min_opacity": "0.01", "scale_ratio": "5",
         "mcmc_detail_split_offset": "0.45", "mcmc_prune_every": "0", "packed": "false"}
 
 
-def test_report_needs_two_finished_runs(tmp_path):
+def test_report_needs_two_comparable_runs(tmp_path):
+    runs = [
+        write_run(tmp_path / "a", 5, 0.001),
+        write_run(tmp_path / "b", 5, 0.001, ("front/000008.jpg",)),
+    ]
     with pytest.raises(SystemExit):
-        comparison_report.build_report(tmp_path / "out", [write_run(tmp_path / "only", 5, 0.001)])
+        comparison_report.build_report(runs, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
 
 
-def test_report_rejects_different_held_out_images(tmp_path):
-    runs = [write_run(tmp_path / "a", 5, 0.001), write_run(tmp_path / "b", 5, 0.001, ("front/000008.jpg",))]
+def test_other_held_out_images_are_left_out(tmp_path):
+    runs = [
+        write_run(tmp_path / "other", 5, 0.001, ("front/000008.jpg",)),
+        write_run(tmp_path / "a", 5, 0.001),
+        write_run(tmp_path / "b", 5, 0.001),
+    ]
+    compared, left_out = comparison_report.select_comparable(runs)
+    assert [run["name"] for run in compared] == ["a", "b"]
+    assert left_out == ["other (other held-out images)"]
+
+
+def test_find_runs(tmp_path):
+    for name in ("run_2", "run_1"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "cfg.proto.txt").touch()
+    (tmp_path / "sparse").mkdir()
+    first, second = tmp_path / "run_1", tmp_path / "run_2"
+    assert comparison_report.find_runs([tmp_path]) == [first, second]
+    assert comparison_report.find_runs([second, tmp_path]) == [second, first]
     with pytest.raises(SystemExit):
-        comparison_report.build_report(tmp_path / "out", runs)
+        comparison_report.find_runs([tmp_path / "sparse"])
 
 
 def test_error_difference_colours():
