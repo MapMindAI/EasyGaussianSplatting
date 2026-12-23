@@ -240,6 +240,21 @@ ${DOCKER_RUN} python3 -m mapping.vggt_omega.generate_depth \
   ${WORKSPACE_PATH} --masks
 ```
 
+To export a checkpoint, check out
+[vggt-omega](https://github.com/facebookresearch/vggt-omega) and run, with
+torch 2.6 or later, onnx, and onnxruntime:
+
+```bash
+nice -n 19 python3 -m mapping.vggt_omega.export_onnx /path/to/vggt-omega
+```
+
+It reads `--checkpoint` (`models/vggt_omega_1b_416_reproduce.pt`) and writes
+`--output` (`models/vggt_omega_416_camera.onnx`), its `.onnx.data`, and a
+`.json`. The graph takes any number of frames and adds the decoded
+`extrinsics` (OpenCV camera-from-world) and `intrinsics` to the outputs. It
+uses `--threads` (4) CPU threads and up to 9 GB of memory, and reports each
+output's largest relative difference from PyTorch.
+
 To try the model on a few images, `example.py` writes each one's raw depth
 (`<stem>_depth.npy`, in the model's arbitrary scale), its confidence
 (`<stem>_confidence.npy`), a colourized overlay
