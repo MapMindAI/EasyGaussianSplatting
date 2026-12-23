@@ -1,17 +1,12 @@
 #!/usr/bin/env python3
-"""Export a VGGT-Omega checkpoint to ONNX on the CPU, and check it against PyTorch.
+"""Export a VGGT-Omega checkpoint to ONNX on the CPU, with decoded cameras,
+and check it against PyTorch; see doc/tools.md.
 
     nice -n 19 python3 -m mapping.vggt_omega.export_onnx /path/to/vggt-omega
-
-The first argument is a checkout of github.com/facebookresearch/vggt-omega;
-this needs torch>=2.6, onnx, and onnxruntime. The graph takes `images`
-(1, N, 3, H, W), RGB float32 in [0, 1] with any N, and returns `depth`,
-`depth_conf`, `pose_enc`, and that encoding decoded into `extrinsics`
-(1, N, 3, 4) OpenCV camera-from-world and `intrinsics` (1, N, 3, 3). Weights go
-into one `.onnx.data` beside the graph; a `.json` beside it records the export.
 """
 
 import argparse
+import gc
 import json
 import sys
 import tempfile
@@ -23,6 +18,10 @@ import numpy as np
 MODELS_DIRECTORY = Path(__file__).resolve().parents[2] / "models"
 OUTPUT_NAMES = ["depth", "depth_conf", "pose_enc", "extrinsics", "intrinsics"]
 OPSET = 18
+SIZE = 416
+# Checked at another frame count than traced, to show N stays dynamic.
+TRACE_FRAMES = 3
+CHECK_FRAMES = 4
 
 
 def log(message, start=time.time()):
@@ -31,15 +30,15 @@ def log(message, start=time.time()):
 
 def build_wrapper(source, checkpoint):
     import torch
-    import torch.nn.functional as F
 
     sys.path.insert(0, str(source))
     import vggt_omega.models.heads.utils as head_utils
     from vggt_omega.models import VGGTOmega
+    from vggt_omega.utils.rotation import quat_to_mat
 
     class TorchWithMatchedEinsum:
-        """PyTorch promotes float x double in the positional embedding's einsum;
-        ONNX Einsum needs one type, so cast the float side up explicitly."""
+        """ONNX Einsum rejects the float x double einsum PyTorch promotes in the
+        positional embedding, so cast both to the promoted type."""
 
         def __getattr__(self, name):
             return getattr(torch, name)
@@ -64,14 +63,10 @@ def build_wrapper(source, checkpoint):
             depth, depth_conf = model.dense_head(
                 tokens, images=images, patch_token_start=patch_token_start, frames_chunk_size=None
             )
+            extrinsics = torch.cat([quat_to_mat(pose_enc[..., 3:7]), pose_enc[..., :3, None]], dim=-1)
+            # Upstream's encoding_to_camera fills a zeros tensor in place, which
+            # traces poorly; stacking keeps N dynamic.
             height, width = images.shape[-2], images.shape[-1]
-            x, y, z, w = F.normalize(pose_enc[..., 3:7], dim=-1).unbind(-1)
-            rotation = torch.stack((
-                1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
-                2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
-                2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y),
-            ), -1).reshape(*pose_enc.shape[:-1], 3, 3)
-            extrinsics = torch.cat([rotation, pose_enc[..., :3, None]], dim=-1)
             fy = (height / 2) / torch.tan(pose_enc[..., 7] / 2)
             fx = (width / 2) / torch.tan(pose_enc[..., 8] / 2)
             zero = torch.zeros_like(fx)
@@ -83,51 +78,27 @@ def build_wrapper(source, checkpoint):
             return depth, depth_conf, pose_enc, extrinsics, intrinsics
 
     model = VGGTOmega(autocast=False).eval()
-    model.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True))
+    model.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True, mmap=True))
     return CameraDepthModel(model).eval()
 
 
-def export(wrapper, output, size, trace_frames, generator):
-    """Trace at `trace_frames`, then gather the per-tensor weights files the
-    exporter writes into one `.onnx.data`. Returns the node count."""
+def merge_weights(staged, output):
+    """Gather the exporter's per-tensor weights files into one `.onnx.data`."""
     import onnx
-    import torch
 
-    trace_images = torch.rand(1, trace_frames, 3, size, size, generator=generator)
-    dynamic_axes = {name: {1: "N"} for name in ["images", *OUTPUT_NAMES]}
-    with tempfile.TemporaryDirectory(dir=output.parent) as staging:
-        staged = Path(staging) / "model.onnx"
-        with torch.inference_mode():
-            torch.onnx.export(
-                wrapper, (trace_images,), str(staged),
-                input_names=["images"], output_names=OUTPUT_NAMES, dynamic_axes=dynamic_axes,
-                opset_version=OPSET, do_constant_folding=True, dynamo=False, external_data=True,
-            )
-        log("traced")
-        graph = onnx.load(str(staged))
-    onnx.save_model(
-        graph, str(output), save_as_external_data=True, all_tensors_to_one_file=True,
-        location=output.name + ".data", size_threshold=1024,
-    )
-    node_count = len(graph.graph.node)
-    del graph
+    onnx.save_model(onnx.load(str(staged)), str(output), save_as_external_data=True,
+                    location=output.name + ".data")
     onnx.checker.check_model(str(output))
-    return node_count
 
 
-def compare(wrapper, output, size, check_frames, threads, generator):
+def compare(output, images, expected, threads):
     """Each output's largest difference from PyTorch, relative to its largest value."""
     import onnxruntime
-    import torch
 
-    images = torch.rand(1, check_frames, 3, size, size, generator=generator)
-    with torch.inference_mode():
-        expected = [tensor.numpy() for tensor in wrapper(images)]
     options = onnxruntime.SessionOptions()
     options.intra_op_num_threads = threads
-    options.inter_op_num_threads = 1
     session = onnxruntime.InferenceSession(str(output), options, providers=["CPUExecutionProvider"])
-    actual = session.run(OUTPUT_NAMES, {"images": images.numpy()})
+    actual = session.run(OUTPUT_NAMES, {"images": images})
     errors = {}
     for name, reference, value in zip(OUTPUT_NAMES, expected, actual):
         if reference.shape != value.shape:
@@ -142,9 +113,6 @@ def main():
     parser.add_argument("source", type=Path, help="checkout of the vggt-omega repository")
     parser.add_argument("--checkpoint", type=Path, default=MODELS_DIRECTORY / "vggt_omega_1b_416_reproduce.pt")
     parser.add_argument("--output", type=Path, default=MODELS_DIRECTORY / "vggt_omega_416_camera.onnx")
-    parser.add_argument("--size", type=int, default=416, help="the checkpoint's square input size")
-    parser.add_argument("--trace-frames", type=int, default=3)
-    parser.add_argument("--check-frames", type=int, default=4, help="N for the comparison; unlike the trace's")
     parser.add_argument("--threads", type=int, default=4, help="CPU threads, leaving the rest free")
     args = parser.parse_args()
 
@@ -152,22 +120,38 @@ def main():
 
     torch.set_num_threads(args.threads)
     generator = torch.Generator().manual_seed(0)
+    check_images = torch.rand(1, CHECK_FRAMES, 3, SIZE, SIZE, generator=generator)
+    trace_images = torch.rand(1, TRACE_FRAMES, 3, SIZE, SIZE, generator=generator)
     args.output.parent.mkdir(parents=True, exist_ok=True)
 
     wrapper = build_wrapper(args.source, args.checkpoint)
     log(f"loaded {args.checkpoint} with torch {torch.__version__} on {args.threads} threads")
-    node_count = export(wrapper, args.output, args.size, args.trace_frames, generator)
-    log(f"wrote {args.output} and its .data, {node_count} nodes")
-    errors = compare(wrapper, args.output, args.size, args.check_frames, args.threads, generator)
+    with torch.inference_mode():
+        expected = [tensor.numpy() for tensor in wrapper(check_images)]
+    log(f"PyTorch reference at N={CHECK_FRAMES}")
 
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as staging:
+        staged = Path(staging) / "model.onnx"
+        with torch.inference_mode():
+            torch.onnx.export(
+                wrapper, (trace_images,), str(staged),
+                input_names=["images"], output_names=OUTPUT_NAMES,
+                dynamic_axes={name: {1: "N"} for name in ["images", *OUTPUT_NAMES]},
+                opset_version=OPSET, dynamo=False,
+            )
+        log(f"traced at N={TRACE_FRAMES}")
+        # The weights would otherwise be held twice while merging and checking.
+        del wrapper
+        gc.collect()
+        merge_weights(staged, args.output)
+    log(f"wrote {args.output} and its .data")
+
+    errors = compare(args.output, check_images.numpy(), expected, args.threads)
     args.output.with_suffix(".json").write_text(json.dumps({
         "checkpoint": str(args.checkpoint.resolve()),
         "torch": torch.__version__,
         "opset": OPSET,
-        "dtype": "float32",
-        "height": args.size,
-        "width": args.size,
-        "input": "images [1,N,3,H,W] RGB float32 in [0,1]; N dynamic",
+        "size": SIZE,
         "outputs": {
             "depth": "[1,N,H,W,1]",
             "depth_conf": "[1,N,H,W]",
@@ -175,10 +159,8 @@ def main():
             "extrinsics": "[1,N,3,4] OpenCV camera-from-world",
             "intrinsics": "[1,N,3,3] pixels at H x W, principal point at the centre",
         },
-        "notes": "Normalization is inside the graph. Depth and translation share one arbitrary scale per call.",
-        "nodes": node_count,
-        "trace_frames": args.trace_frames,
-        "check_frames": args.check_frames,
+        "notes": "Input images [1,N,3,H,W] RGB float32 in [0,1]; normalization is inside the graph. "
+                 "Depth and translation share one arbitrary scale per call.",
         "max_relative_errors": errors,
     }, indent=2) + "\n")
     log("done")

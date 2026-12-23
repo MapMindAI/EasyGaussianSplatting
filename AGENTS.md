@@ -66,7 +66,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── depth_estimator_test.py # Pose-encoding decoding.
 │   │   ├── example.py            # Depth and confidence maps, overlays, and a merged cloud for a few images.
 │   │   ├── example_test.py       # Pixel selection for the example's cloud.
-│   │   ├── export_onnx.py        # A checkpoint exported to ONNX on the CPU, with decoded cameras, checked against PyTorch.
+│   │   ├── export_onnx.py        # Checkpoint to ONNX on the CPU, with decoded cameras.
 │   │   └── generate_depth.py     # depth/generate_depth.py with this model instead of DA3.
 │   ├── backend/                  # gsplat training helpers: schedule, metrics, pruning, regularization, export.
 │   │   ├── depth_loss_schedule.py # Linear decrease of depth_lambda_begin until refine_stop_iter.
