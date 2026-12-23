@@ -45,7 +45,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── onnx_models_test.py   # SALAD and FlexGlue inputs and SuperPoint keypoint scaling.
 │   │   ├── extraction.py         # Features into the database and its sidecar.
 │   │   ├── matching.py           # Pair selection and LightGlue or FlexGlue matching.
-│   │   ├── matching_test.py      # Pair selection within one video.
+│   │   ├── matching_test.py      # Pair selection within one video and GPS distance.
 │   │   ├── segment_people.py     # Person and sky masks for the training images.
 │   │   └── segment_people_test.py # Mask helpers and the sky toggle.
 │   ├── depth/                    # Depth supervision; grouping and scale ported from ArSession.

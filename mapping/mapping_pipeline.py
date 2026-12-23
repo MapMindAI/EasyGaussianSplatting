@@ -406,6 +406,11 @@ def main():
                         default=PairSelection.num_retrieval_excluded,
                         help="same-face frames on either side that retrieval skips "
                              f"(default: {PairSelection.num_retrieval_excluded})")
+    parser.add_argument("--max-retrieval-distance", type=float,
+                        default=PairSelection.max_retrieval_distance,
+                        help="metres apart, horizontally, beyond which retrieval skips two "
+                             "images that both have GPS; inf disables it "
+                             f"(default: {PairSelection.max_retrieval_distance})")
     parser.add_argument("--num-threads", type=int, default=8,
                         help="worker threads calling the models (default: 8)")
     parser.add_argument("--stage", default="all",
@@ -425,6 +430,7 @@ def main():
             num_sequential=args.num_sequential,
             num_retrieval=args.num_retrieval,
             num_retrieval_excluded=args.num_retrieval_excluded,
+            max_retrieval_distance=args.max_retrieval_distance,
         ),
         frame_rate=args.frame_rate,
         face_size=args.face_size,

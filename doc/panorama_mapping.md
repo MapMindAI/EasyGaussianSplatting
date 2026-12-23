@@ -34,6 +34,8 @@ and solves the scene with global SfM (GLOMAP):
    and against its `--num-retrieval` nearest images by SALAD descriptor.
    Retrieval skips same-face images of the same video within
    `--num-retrieval-excluded` frames, which sequential matching already covers,
+   and images more than `--max-retrieval-distance` metres (default 100) apart
+   horizontally when both have GPS, which only look alike,
    so what it contributes is revisits of a place from elsewhere in the capture. Faces are matched only against
    themselves: 90-degree faces of one panorama do not overlap, and the rig, not
    a match, is what ties them together.
@@ -119,8 +121,8 @@ reconstruction. Every MP4 under it is sampled into one cube-map rig.
 (cube-face width/height in pixels) to a quarter of the video width — which
 keeps the panorama's angular resolution — and `--faces` to all six. Drop `down`
 to leave out the nadir, which mostly shows whoever is carrying the rig. The face
-list must contain `front`, the rig's reference sensor. `--num-sequential`, `--num-retrieval`, and
-`--num-retrieval-excluded` tune pair selection, and `--matcher flexglue`
+list must contain `front`, the rig's reference sensor. `--num-sequential`, `--num-retrieval`,
+`--num-retrieval-excluded`, and `--max-retrieval-distance` tune pair selection, and `--matcher flexglue`
 [replaces LightGlue](#choosing-the-matcher); `--help` lists everything.
 
 Inside the container, `scripts/run_panorama_mapping.sh <workspace> [output_size]

@@ -34,6 +34,7 @@ class PairSelection:
     num_sequential: int = 10
     num_retrieval: int = 5
     num_retrieval_excluded: int = 50
+    max_retrieval_distance: float = 100.0  # metres
 
 
 def _image_sequences(database, video_starts):
@@ -61,7 +62,16 @@ def _sequential_pairs(sequences, num_sequential):
     return pairs
 
 
-def _retrieval_pairs(sequences, global_features, selection):
+def _horizontal_positions(database):
+    """Easting and northing by image id, for the images with a GPS prior."""
+    image_ids = {image.data_id: image.image_id for image in database.read_all_images()}
+    return {
+        image_ids[prior.corr_data_id]: prior.position[:2]
+        for prior in database.read_all_pose_priors()
+    }
+
+
+def _retrieval_pairs(sequences, global_features, selection, positions):
     from tqdm import tqdm
 
     pairs = set()
@@ -81,6 +91,11 @@ def _retrieval_pairs(sequences, global_features, selection):
             index_of[image_id] = index
     sequence_numbers = np.array([sequence_of[image_id] for image_id in image_ids])
     indices = np.array([index_of[image_id] for image_id in image_ids])
+    # NaN without GPS, which compares false below and so excludes nothing.
+    eastings, northings = np.array(
+        [positions.get(image_id, (np.nan, np.nan)) for image_id in image_ids],
+        dtype=np.float32,
+    ).T
 
     # Similarities a block of rows at a time: the whole N x N matrix is
     # 4 N^2 bytes, 10 GB at 50k images.
@@ -93,6 +108,9 @@ def _retrieval_pairs(sequences, global_features, selection):
         scores[(sequence_numbers[start:stop, None] == sequence_numbers) & (
             np.abs(indices[start:stop, None] - indices) <= selection.num_retrieval_excluded
         )] = -np.inf
+        scores[np.hypot(
+            eastings[start:stop, None] - eastings, northings[start:stop, None] - northings
+        ) > selection.max_retrieval_distance] = -np.inf
         nearest = np.argpartition(-scores, kth, axis=1)[:, :selection.num_retrieval]
         rows = np.repeat(np.arange(start, stop), nearest.shape[1])
         others = nearest.ravel()
@@ -107,11 +125,12 @@ def select_pairs(database, global_features, selection, video_starts):
     """The candidate image pairs to match, as sorted (image_id1, image_id2)."""
     sequences = _image_sequences(database, video_starts)
     sequential = _sequential_pairs(sequences, selection.num_sequential)
-    retrieval = _retrieval_pairs(sequences, global_features, selection)
+    positions = _horizontal_positions(database)
+    retrieval = _retrieval_pairs(sequences, global_features, selection, positions)
     pairs = sequential | retrieval
     logging.info(
         f"Selected {len(pairs)} pairs: {len(sequential)} sequential, "
-        f"{len(retrieval - sequential)} retrieval-only"
+        f"{len(retrieval - sequential)} retrieval-only; {len(positions)} images have GPS"
     )
     return sorted(pairs)
 
