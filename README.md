@@ -161,7 +161,8 @@ options.
 Each `*_test.py` sits beside the module it covers, and between them they cover
 what runs without a GPU, COLMAP, or Triton: the `JobParameters` layering
 (`common/parameters_test.py`), the sweep report generator
-(`mapping/benchmark/summarize_gsplat_sweep_test.py`), the reconstruction's
+(`mapping/benchmark/summarize_gsplat_sweep_test.py`), the HTML run comparison
+(`mapping/benchmark/report/comparison_report_test.py`), the reconstruction's
 gravity levelling (`mapping/mapping_pipeline_test.py`), the point cloud's
 return to COLMAP coordinates (`mapping/backend/world_frame_test.py`), and the
 training-mask helpers (`mapping/triton/segment_people_test.py`), and the
