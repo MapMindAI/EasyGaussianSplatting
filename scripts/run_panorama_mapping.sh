@@ -7,6 +7,7 @@
 #
 # To match with FlexGlue instead of LightGlue, on a workspace not matched yet:
 #   scripts/run_panorama_mapping.sh <workspace> --matcher flexglue --triton-url <host>:<port>
+# `--matcher merged` runs FlexGlue only on the pairs LightGlue fails.
 set -euo pipefail
 
 WORKSPACE_PATH="$(cd "${1:?usage: $0 <workspace> [output_size] [mapping_pipeline flags...]}" && pwd)"

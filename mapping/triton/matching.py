@@ -134,10 +134,17 @@ def select_pairs(database, global_features, selection, video_starts):
     return sorted(pairs)
 
 
-def match_features(workspace_path, matcher, selection, video_starts, num_threads=8):
+def _num_verified(matched):
+    return 0 if matched is None else len(matched[1].inlier_matches)
+
+
+def match_features(workspace_path, matcher, selection, video_starts, num_threads=8,
+                   fallback_matcher=None):
     """Matches the selected pairs of `<workspace_path>/database.db` and writes
     each pair's matches and verified two-view geometry back into it; pairs stay
-    within the video `video_starts` places each image in.
+    within the video `video_starts` places each image in. A pair `matcher` leaves
+    with too few verified matches for COLMAP to use is matched again with
+    `fallback_matcher`, if given, and keeps whichever result verifies more.
 
     Pairs the database already holds a two-view geometry for are left alone, so
     an interrupted run resumes rather than restarting. The features of every
@@ -154,6 +161,7 @@ def match_features(workspace_path, matcher, selection, video_starts, num_threads
     from tqdm import tqdm
 
     num_pairs_written = 0
+    num_pairs_from_fallback = 0
     logging.info(f"Opening {workspace_path / 'database.db'}")
     with pycolmap.Database.open(workspace_path / "database.db") as database:
         logging.info("Selecting pairs")
@@ -201,10 +209,10 @@ def match_features(workspace_path, matcher, selection, video_starts, num_threads
                     ),
                 )
 
-        def match(pair):
+        def match_with(pair_matcher, pair):
             image1, image2 = (match_images[image_id] for image_id in pair)
             camera1, camera2 = (cameras[images[image_id].camera_id] for image_id in pair)
-            matches = matcher.match(image1, image2)
+            matches = pair_matcher.match(image1, image2)
             if len(matches) == 0:
                 return None
             two_view_geometry = pycolmap.estimate_two_view_geometry(
@@ -217,6 +225,19 @@ def match_features(workspace_path, matcher, selection, video_starts, num_threads
             )
             return matches, two_view_geometry
 
+        def match(pair):
+            """The pair's matches and geometry, or None, and whether they are
+            `fallback_matcher`'s."""
+            matched = match_with(matcher, pair)
+            if fallback_matcher is None or (
+                _num_verified(matched) >= two_view_geometry_options.min_num_inliers
+            ):
+                return matched, False
+            fallback_matched = match_with(fallback_matcher, pair)
+            if _num_verified(fallback_matched) > _num_verified(matched):
+                return fallback_matched, True
+            return matched, False
+
         results = zip(
             pairs, map_with_progress(match, pairs, "Matching", num_threads), strict=True
         )
@@ -224,14 +245,17 @@ def match_features(workspace_path, matcher, selection, video_starts, num_threads
         # mount each, while an interrupted run still resumes from the last batch.
         while batch := list(itertools.islice(results, _PAIRS_PER_COMMIT)):
             with pycolmap.DatabaseTransaction(database):
-                for pair, matched in batch:
+                for pair, (matched, from_fallback) in batch:
                     if matched is None:
                         continue
                     matches, two_view_geometry = matched
                     database.write_matches(*pair, matches)
                     database.write_two_view_geometry(*pair, two_view_geometry)
                     num_pairs_written += 1
+                    num_pairs_from_fallback += from_fallback
         logging.info("Closing the database")
 
     logging.info(f"Wrote matches for {num_pairs_written} of {len(pairs)} pairs")
+    if fallback_matcher is not None:
+        logging.info(f"{num_pairs_from_fallback} of them come from the fallback matcher")
     return num_pairs_written

@@ -65,6 +65,11 @@ default) compares their descriptors, `flexglue` ignores those and matches
 through dense features of both images. Changing the matcher needs no new
 extraction. `--match-threshold` overrides the matcher's default score threshold.
 
+`--matcher merged` runs LightGlue, then FlexGlue on the pairs LightGlue leaves
+with fewer than the 15 geometrically verified matches COLMAP needs, and keeps
+whichever result verifies more. Both use their default thresholds. Where the
+FlexGlue models are missing, it logs a warning and matches with LightGlue only.
+
 Matching keeps the pairs `database.db` already holds, whichever matcher made
 them. To compare matchers, use a workspace copied before its matching stage.
 
@@ -75,7 +80,7 @@ remote server needs a fast network.
 ## Serving the models
 
 Without `--triton-url` or `TRITON_URL`, the pipeline runs the `superpoint`,
-`lightglue` or `flexglue_*`, and `salad` ONNX models from
+`lightglue` and/or `flexglue_*`, and `salad` ONNX models from
 `third_party/EasyTensorRT/model_repository/` in-process with ONNX Runtime, on
 CUDA when available. The submodule keeps them in Git LFS, so run
 `git lfs pull` in it if they are pointers. Triton instead serves many clients at once and can use
@@ -122,8 +127,8 @@ reconstruction. Every MP4 under it is sampled into one cube-map rig.
 keeps the panorama's angular resolution — and `--faces` to all six. Drop `down`
 to leave out the nadir, which mostly shows whoever is carrying the rig. The face
 list must contain `front`, the rig's reference sensor. `--num-sequential`, `--num-retrieval`,
-`--num-retrieval-excluded`, and `--max-retrieval-distance` tune pair selection, and `--matcher flexglue`
-[replaces LightGlue](#choosing-the-matcher); `--help` lists everything.
+`--num-retrieval-excluded`, and `--max-retrieval-distance` tune pair selection, and `--matcher`
+[selects LightGlue, FlexGlue, or both](#choosing-the-matcher); `--help` lists everything.
 
 Inside the container, `scripts/run_panorama_mapping.sh <workspace> [output_size]
 [mapping_pipeline flags...]` first stitches every INSV under the workspace to

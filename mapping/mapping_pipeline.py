@@ -2,7 +2,7 @@
 """Reconstruct a panorama video with learned features and global SfM.
 
 Four stages into one workspace: a cube-map rig database, SuperPoint/SALAD
-extraction, LightGlue or FlexGlue matching, and `pycolmap.global_mapping`. The
+extraction, LightGlue and/or FlexGlue matching, and `pycolmap.global_mapping`. The
 first three pick up where a previous run stopped rather than redoing their work; the
 mapping always reruns. `--stage` runs one stage alone, so each can run in its
 own process. The result is a cube-map reconstruction gsplat can train on
@@ -59,6 +59,8 @@ _ROTATION_AVERAGING_REWEIGHTING = (
 
 # Each matcher's default match score threshold.
 MATCH_THRESHOLDS = {"lightglue": 0.2, "flexglue": 0.1}
+# LightGlue, then FlexGlue on the pairs it fails, each at its default threshold.
+MERGED_MATCHER = "merged"
 
 
 def build_global_mapper_options():
@@ -338,21 +340,35 @@ def run_matching_stage(workspace_path, triton_url, selection, frame_rate, matche
                        match_threshold, num_threads):
     logging.info(f"Stage 3/4: {matcher} matching")
     videos = sampled_videos(discover_required_videos(workspace_path), frame_rate)
-    if match_threshold is None:
-        match_threshold = MATCH_THRESHOLDS[matcher]
     with image_records(workspace_path / RECORDS_DIRECTORY) as records:
-        if matcher == "flexglue":
-            feature_matcher = FlexGlueMatcher(
-                triton_url, lambda name: decode(records.read(name)), match_threshold
+        def flexglue(threshold):
+            return FlexGlueMatcher(
+                triton_url, lambda name: decode(records.read(name)), threshold
             )
+
+        fallback_matcher = None
+        if matcher == MERGED_MATCHER:
+            feature_matcher = LightGlueMatcher(triton_url, MATCH_THRESHOLDS["lightglue"])
+            try:
+                fallback_matcher = flexglue(MATCH_THRESHOLDS["flexglue"])
+            # What the Triton client and the in-process models raise for a missing model,
+            # and an EasyTensorRT checkout older than FlexGlue.
+            except (ValueError, FileNotFoundError, ImportError) as error:
+                logging.warning(f"FlexGlue is not available, matching with LightGlue only: {error}")
         else:
-            feature_matcher = LightGlueMatcher(triton_url, match_threshold)
+            if match_threshold is None:
+                match_threshold = MATCH_THRESHOLDS[matcher]
+            if matcher == "flexglue":
+                feature_matcher = flexglue(match_threshold)
+            else:
+                feature_matcher = LightGlueMatcher(triton_url, match_threshold)
         match_features(
             workspace_path,
             feature_matcher,
             selection,
             [video.start_frame_index for video in videos],
             num_threads,
+            fallback_matcher,
         )
 
 
@@ -389,13 +405,16 @@ def main():
                              f"(default: {','.join(DEFAULT_FACES)})")
     parser.add_argument("--keypoint-threshold", type=float, default=0.015,
                         help="SuperPoint detection score threshold (default: 0.015)")
-    parser.add_argument("--matcher", choices=tuple(MATCH_THRESHOLDS), default="lightglue",
-                        help="model matching the SuperPoint keypoints; pairs already "
+    parser.add_argument("--matcher", choices=(*MATCH_THRESHOLDS, MERGED_MATCHER),
+                        default="lightglue",
+                        help="model matching the SuperPoint keypoints; merged runs LightGlue, "
+                             "then FlexGlue, if available, on the pairs left with too few "
+                             "matches; pairs already "
                              "matched are kept, whichever matched them (default: lightglue)")
     parser.add_argument("--match-threshold", type=float,
                         help="match score threshold (default: "
                              f"{MATCH_THRESHOLDS['lightglue']} for lightglue, "
-                             f"{MATCH_THRESHOLDS['flexglue']} for flexglue)")
+                             f"{MATCH_THRESHOLDS['flexglue']} for flexglue; not used by merged)")
     parser.add_argument("--num-sequential", type=int, default=PairSelection.num_sequential,
                         help="same-face images ahead of each image to match "
                              f"(default: {PairSelection.num_sequential})")
@@ -421,6 +440,8 @@ def main():
                              "mapping: global mapping of a matched database "
                              "(default: all)")
     args = parser.parse_args()
+    if args.matcher == MERGED_MATCHER and args.match_threshold is not None:
+        parser.error("--match-threshold needs --matcher lightglue or flexglue")
     logging.info(f"Parameters: {vars(args)}")
 
     model_dir = run_pipeline(

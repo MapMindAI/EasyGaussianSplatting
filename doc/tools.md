@@ -49,7 +49,7 @@ exiftool /workspace/VID_xxx.insv
 
 Run `conda run --no-capture-output -n gsplat python3 -m mapping.mapping_pipeline --workspace_path <dir>` to reconstruct
 every MP4 under the workspace as a cube-map rig: SuperPoint and SALAD features
-into a COLMAP database, LightGlue (or `--matcher flexglue`) matching, and global SfM. It infers on the
+into a COLMAP database, LightGlue (or `--matcher flexglue` or `merged`) matching, and global SfM. It infers on the
 Triton server at `--triton-url` (or `TRITON_URL`), else runs the same ONNX
 models in-process — see
 [panorama_mapping.md](panorama_mapping.md), which also covers each stage and
