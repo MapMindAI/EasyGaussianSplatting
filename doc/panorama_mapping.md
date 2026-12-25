@@ -29,12 +29,14 @@ and solves the scene with global SfM (GLOMAP):
    runs on the face downscaled to 960 pixels and the keypoints are scaled back,
    so `--face-size` sets the stored resolution rather than the detector's. Each
    image keeps its 512 strongest detections, LightGlue's exported input size.
-3. **Matching** — LightGlue over two sets of candidate pairs: each image
-   against the next `--num-sequential` images of the same cube face and video,
-   and against its `--num-retrieval` nearest images by SALAD descriptor.
+3. **Matching** — [LightGlue, FlexGlue, or both](#choosing-the-matcher) over two
+   sets of candidate pairs: each image against the next `--num-sequential`
+   images of the same cube face and video, and against its `--num-retrieval` nearest images by SALAD descriptor.
    Retrieval skips same-face images of the same video within
    `--num-retrieval-excluded` frames, which sequential matching already covers,
-   so what it contributes is revisits of a place from elsewhere in the capture. Faces are matched only against
+   so what it contributes is revisits of a place from elsewhere in the capture.
+   It also skips images more than `--max-retrieval-distance` metres (default
+   100) apart horizontally when both have GPS: they only look alike. Faces are matched only against
    themselves: 90-degree faces of one panorama do not overlap, and the rig, not
    a match, is what ties them together.
 4. **Global mapping** — `pycolmap.global_mapping` into `sparse/0/`. The cube
@@ -56,10 +58,33 @@ model. Database creation shows a progress bar for each video. A changed
 sample count rebuilds the database and global-descriptor sidecar; stages 2 and
 3 otherwise write into the same `database.db` that stage 1 builds.
 
+## Choosing the matcher
+
+`--matcher` selects what matches the SuperPoint keypoints: `lightglue` (the
+default) compares their descriptors, `flexglue` ignores those and matches
+through dense features of both images. Changing the matcher needs no new
+extraction. `--match-threshold` overrides the matcher's default score threshold.
+
+`--matcher merged` runs LightGlue, then FlexGlue on the pairs LightGlue leaves
+with fewer than the 15 geometrically verified matches COLMAP needs, and keeps
+whichever result verifies more. A wrong LightGlue result that still verifies 15
+matches is kept, so FlexGlue does not get to correct it. Both use their default
+thresholds. Where the FlexGlue models are missing, it logs a warning and matches
+with LightGlue only.
+
+Matching keeps the pairs `database.db` already holds, whichever matcher made
+them. To compare matchers, use a workspace copied before its matching stage.
+
+FlexGlue is the heavier model. It decodes the images again, keeps the features
+of 256 of them in about 1 GB of memory, and sends 8 MB per pair to Triton, so a
+remote server needs a fast network. At most 2 of its requests are on Triton at
+once, whatever `--num-threads` is: the server runs one matcher, so more only
+queue there.
+
 ## Serving the models
 
 Without `--triton-url` or `TRITON_URL`, the pipeline runs the `superpoint`,
-`lightglue`, and `salad` ONNX models from
+`lightglue` and/or `flexglue_*`, and `salad` ONNX models from
 `third_party/EasyTensorRT/model_repository/` in-process with ONNX Runtime, on
 CUDA when available. The submodule keeps them in Git LFS, so run
 `git lfs pull` in it if they are pointers. Triton instead serves many clients at once and can use
@@ -76,7 +101,7 @@ docker run --gpus all --rm --name tritonserver -p 8011:8001 \
 ```
 
 The submodule carries the model weights, so expect the checkout to be around
-800 MB.
+700 MB.
 
 The submodule's own `run_server_onnx.sh` publishes Triton's standard gRPC port
 8001, which is often already taken; the command above is that script with the
@@ -105,8 +130,9 @@ reconstruction. Every MP4 under it is sampled into one cube-map rig.
 (cube-face width/height in pixels) to a quarter of the video width — which
 keeps the panorama's angular resolution — and `--faces` to all six. Drop `down`
 to leave out the nadir, which mostly shows whoever is carrying the rig. The face
-list must contain `front`, the rig's reference sensor. `--num-sequential`, `--num-retrieval`, and
-`--num-retrieval-excluded` tune pair selection; `--help` lists everything.
+list must contain `front`, the rig's reference sensor. `--num-sequential`, `--num-retrieval`,
+`--num-retrieval-excluded`, and `--max-retrieval-distance` tune pair selection, and `--matcher`
+[selects LightGlue, FlexGlue, or both](#choosing-the-matcher); `--help` lists everything.
 
 Inside the container, `scripts/run_panorama_mapping.sh <workspace> [output_size]
 [mapping_pipeline flags...]` first stitches every INSV under the workspace to
@@ -124,6 +150,43 @@ The workspace ends up holding `records/`, `database.db`,
 `global_features.npz`, `sparse/0/`, and `excluded_images.txt`; point colours
 come from the records. Segmentation, depth, and training read them too, and
 write the masks and depths into `records/segmentations/` and `records/depths/`.
+
+`record.Image.meta` holds optional `META` metadata; its optional `int64 timestamp`
+is the capture time in Unix nanoseconds (UTC). Current writers leave it unset.
+
+## Adding images the map left out
+
+Global mapping keeps one connected set of images, so a video that no pair links
+to the rest is missing from `sparse/0/`. Inside the container, after
+`run_panorama_mapping.sh`:
+
+```
+scripts/remap_unregistered.sh data/pano_mapping --triton-url <host>:<port>
+```
+
+It matches each unregistered image with FlexGlue against its `--num-retrieval`
+(default 3) most similar registered images by SALAD descriptor, of any face and
+within `--max-retrieval-distance`, replacing earlier matches of those pairs that
+failed verification. If any pair verifies, it reruns global mapping over all
+matches, then places each added part against the old map.
+
+Global mapping alone gets that placement wrong when a few dozen pairs link two
+parts of thousands of images. So the step takes the linking matches whose
+keypoints both have a 3D point, finds the scale, rotation, and position that at
+least 15 distinct points agree on, and moves the part by them as one piece. It
+then triangulates the whole map again and runs bundle adjustment with every pose
+and point free, so the parts can still bend slightly; camera intrinsics and the
+cube-face rig stay fixed. A part without such agreement is left out.
+
+Once a part is placed, it copies the old `sparse/` and `local_to_world.json` to
+`sparse_backup_<time>/`, writes the joined map, and redoes the image selection;
+otherwise the map is left as it is. Pass the `--frame-rate` mapping used. An
+interrupted run can be started again. To add images to a map the step already
+replaced, restore `sparse/` from the backup first.
+
+GPS only aligns the finished map, so `horizontal_residual_rms_metres` in
+`local_to_world.json` checks the placement: compare it with the backup's.
+Run it before generating depths, whose scale follows the model.
 
 ## Leaving images out of training
 
@@ -182,7 +245,8 @@ priors or map alignment.
 DJI writes a WGS84 fix per video frame into the SRT; Insta360 writes about one a
 second into LRV telemetry. Each fix is projected into the capture's UTM zone and written to `database.db` as a COLMAP
 position prior, one per image -- every face of a panorama shares its optical
-centre, so they share its position. Those priors are recorded, not solved with:
+centre, so they share its position. Matching reads those priors to limit how far
+apart retrieval pairs are, but the map is not solved with them:
 `pycolmap.global_mapping` reads pose priors only for their gravity, and the
 position-prior bundle adjuster belongs to the incremental mapper. What
 georeferences the map is the fit below.

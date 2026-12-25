@@ -20,10 +20,16 @@ message GpsFix {
   double altitude = 3;
 }
 
+message META {
+  // Capture time in nanoseconds since the Unix epoch (UTC).
+  optional int64 timestamp = 1;
+}
+
 message Image {
   bytes jpeg = 1;
   GpsFix gps = 2;
   optional double focal_length_pixels = 3;
+  META meta = 4;
 }
 
 // mapping/depth/depth_maps.py's DepthMap. An image without depth has no entry.
