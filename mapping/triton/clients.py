@@ -11,6 +11,8 @@ detections an image actually has.
 from __future__ import annotations
 
 import sys
+import threading
+from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -48,6 +50,10 @@ DETECTOR_MAX_IMAGE_SIZE = 960
 # Images whose 4 MB of FlexGlue features stay in memory: enough for the
 # sequential pairs, which lie within a few dozen images of each other.
 DENSE_FEATURE_CACHE_SIZE = 256
+
+# FlexGlue requests on Triton at once. The server runs one matcher, so more only
+# queue there; a desktop GPU twice dropped out under 8, and matched as fast with 2.
+MAX_FLEXGLUE_REQUESTS = 2
 
 
 @dataclass
@@ -177,28 +183,39 @@ class FlexGlueMatcher:
             from flexglue import FlexGlue
 
             client = FlexGlue(triton_url, filter_threshold=match_threshold)
+            request_slot = threading.BoundedSemaphore(MAX_FLEXGLUE_REQUESTS)
         else:
+            # Limits its own concurrent runs.
             client = onnx_models.FlexGlue(match_threshold)
+            request_slot = nullcontext()
         self._client = client
+        self._request_slot = request_slot
+
         # Over `client`, not `self`: a cycle would keep the features and the
         # model's GPU memory through global mapping.
-        self._dense_features = lru_cache(DENSE_FEATURE_CACHE_SIZE)(
-            lambda name: client.describe(read_image(name))
-        )
+        def describe(name):
+            image = read_image(name)
+            with request_slot:
+                return client.describe(image)
+
+        self._dense_features = lru_cache(DENSE_FEATURE_CACHE_SIZE)(describe)
 
     def match(self, image1: MatchImage, image2: MatchImage) -> np.ndarray:
         """The index pairs `LightGlueMatcher.match` returns."""
         keypoints1, keypoints2 = image1.features.keypoints, image2.features.keypoints
         if len(keypoints1) == 0 or len(keypoints2) == 0:
             return np.empty((0, 2), dtype=np.uint32)
-        matched, _, _ = self._client.match(
-            self._dense_features(image1.name),
-            self._dense_features(image2.name),
-            keypoints1,
-            keypoints2,
-            image1.size[::-1],
-            image2.size[::-1],
-        )
+        dense_features1 = self._dense_features(image1.name)
+        dense_features2 = self._dense_features(image2.name)
+        with self._request_slot:
+            matched, _, _ = self._client.match(
+                dense_features1,
+                dense_features2,
+                keypoints1,
+                keypoints2,
+                image1.size[::-1],
+                image2.size[::-1],
+            )
         return _index_pairs(matched, len(keypoints2))
 
 

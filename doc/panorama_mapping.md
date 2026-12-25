@@ -77,7 +77,9 @@ them. To compare matchers, use a workspace copied before its matching stage.
 
 FlexGlue is the heavier model. It decodes the images again, keeps the features
 of 256 of them in about 1 GB of memory, and sends 8 MB per pair to Triton, so a
-remote server needs a fast network.
+remote server needs a fast network. At most 2 of its requests are on Triton at
+once, whatever `--num-threads` is: the server runs one matcher, so more only
+queue there.
 
 ## Serving the models
 
