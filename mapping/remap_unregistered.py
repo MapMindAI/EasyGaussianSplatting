@@ -3,7 +3,8 @@
 
 Each image missing from sparse/0 is matched with FlexGlue against its most
 similar registered images by SALAD descriptor. When any of these pairs verifies,
-the old model is copied aside and global mapping reruns over the whole database.
+global mapping reruns over the whole database, and those matches place the added
+images against the old map, which is copied aside first.
 
 See doc/panorama_mapping.md.
 """
@@ -19,6 +20,7 @@ from pycolmap import logging
 from . import gps
 from .export_records import check_sampling
 from .image_records import RECORDS_DIRECTORY, decode, image_records
+from .join_parts import join_parts
 from .mapping_pipeline import MATCH_THRESHOLDS, discover_required_videos, run_mapping_stage
 from .panorama_database import sampled_videos
 from .triton.clients import FlexGlueMatcher
@@ -31,6 +33,10 @@ from .triton.matching import (
     match_pairs,
     most_similar_pairs,
 )
+
+
+class NothingJoinedError(Exception):
+    """No added part could be placed against the old map."""
 
 
 def registered_names(sparse_path):
@@ -132,8 +138,22 @@ def main():
         logging.info("No links to the map, so it is left as it is")
         return
 
-    backup_path = back_up_model(workspace_path)
-    remapped = registered_names(run_mapping_stage(workspace_path, args.frame_rate))
+    backup_path = None
+
+    def join_to_old_map(model):
+        nonlocal backup_path
+        joined = join_parts(model, workspace_path / "database.db", registered)
+        if joined is None:
+            raise NothingJoinedError
+        backup_path = back_up_model(workspace_path)
+        return joined
+
+    try:
+        sparse_path = run_mapping_stage(workspace_path, args.frame_rate, join_to_old_map)
+    except NothingJoinedError:
+        logging.warning("The new matches agree on no placement, so the map is left as it is")
+        return
+    remapped = registered_names(sparse_path)
     logging.info(f"Registered images: {len(registered)} before, {len(remapped)} now, "
                  f"{len(remapped - registered)} of them new")
     if lost := registered - remapped:

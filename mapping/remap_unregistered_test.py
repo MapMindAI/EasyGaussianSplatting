@@ -33,31 +33,33 @@ def test_drops_only_the_pairs_without_enough_verified_matches(tmp_path):
         assert not database.exists_two_view_geometry(1, 3)
 
 
-@pytest.mark.parametrize("num_linked", [0, 2])
-def test_remaps_and_backs_up_only_when_images_were_linked(tmp_path, monkeypatch, num_linked):
+@pytest.mark.parametrize("num_linked,joined", [(0, None), (2, None), (2, "joined")])
+def test_the_map_is_backed_up_and_replaced_only_when_a_part_joined(
+        tmp_path, monkeypatch, num_linked, joined):
     model = tmp_path / "sparse" / "0" / "images.bin"
     model.parent.mkdir(parents=True)
     model.write_text("old")
     (tmp_path / gps.TRANSFORM_FILENAME).write_text("old")
 
-    def run_mapping_stage(workspace_path, frame_rate):
-        model.write_text("new")
+    def run_mapping_stage(workspace_path, frame_rate, revise):
+        model.write_text(revise("solved"))
         return model.parent
 
     monkeypatch.setattr(remap_unregistered, "discover_required_videos", lambda _: [])
     monkeypatch.setattr(remap_unregistered, "check_sampling", lambda *_: None)
     monkeypatch.setattr(remap_unregistered, "registered_names", lambda _: {"front/0.jpg"})
     monkeypatch.setattr(remap_unregistered, "link_unregistered", lambda *_: num_linked)
+    monkeypatch.setattr(remap_unregistered, "join_parts", lambda *_: joined)
     monkeypatch.setattr(remap_unregistered, "run_mapping_stage", run_mapping_stage)
     monkeypatch.setattr(sys, "argv", ["remap_unregistered", "--workspace_path", str(tmp_path)])
 
     main()
 
     backups = list(tmp_path.glob("sparse_backup_*"))
-    if num_linked == 0:
+    if joined is None:
         assert model.read_text() == "old" and not backups
     else:
-        assert model.read_text() == "new"
+        assert model.read_text() == "joined"
         assert (backups[0] / "0" / "images.bin").read_text() == "old"
         assert (backups[0] / gps.TRANSFORM_FILENAME).read_text() == "old"
 

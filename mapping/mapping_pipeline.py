@@ -124,8 +124,9 @@ def align_up_axis(reconstruction):
 
 
 def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
-                       gps_source=None):
-    """Reconstructs `<workspace_path>/database.db` into `sparse/`.
+                       gps_source=None, revise=None):
+    """Reconstructs `<workspace_path>/database.db` into `sparse/`. `revise`
+    maps the solved main model to the one to finish, or raises to write nothing.
 
     Levelling runs before any GPS alignment, which is then restricted to a turn
     about the vertical so it keeps that levelling: the track's altitudes are far
@@ -142,6 +143,8 @@ def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
         )
     if not reconstructions:
         raise RuntimeError("Global mapping produced no reconstruction")
+    if revise is not None:
+        reconstructions[0] = revise(reconstructions[0])
     with image_records(workspace_path / RECORDS_DIRECTORY) as records:
         for model in reconstructions.values():
             point_colors(model, records)
@@ -371,7 +374,7 @@ def run_matching_stage(workspace_path, triton_url, selection, frame_rate, matche
         )
 
 
-def run_mapping_stage(workspace_path, frame_rate):
+def run_mapping_stage(workspace_path, frame_rate, revise=None):
     # The GPS the database stage wrote to the face records, read without
     # touching the database.
     videos = sampled_videos(discover_required_videos(workspace_path), frame_rate)
@@ -382,7 +385,7 @@ def run_mapping_stage(workspace_path, frame_rate):
     # changed track or a changed alignment to reach the saved model.
     source = ", ".join(map(str, track.sources)) if track is not None else None
     logging.info("Stage 4/4: global mapping")
-    run_global_mapping(workspace_path, track, None, source)
+    run_global_mapping(workspace_path, track, None, source, revise)
     return workspace_path / "sparse" / "0"
 
 

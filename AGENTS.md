@@ -112,8 +112,10 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── gps.py                    # Capture GPS as face EXIF, UTM priors, and map alignment.
 │   ├── gps_test.py               # Track parsing, the fit, and the alignment.
 │   ├── mapping_pipeline_test.py  # Gravity levelling of the solved map.
-│   ├── remap_unregistered.py     # Images a mapping left out linked to its map, then mapped again.
-│   ├── remap_unregistered_test.py # Failed pairs dropped, and the backup before mapping again.
+│   ├── remap_unregistered.py     # Images a mapping left out linked to its map, mapped again, and joined.
+│   ├── remap_unregistered_test.py # Failed pairs dropped, and the backup before the map is replaced.
+│   ├── join_parts.py             # Weakly linked parts of a map placed by their matches.
+│   ├── join_parts_test.py        # A misplaced part, matches without agreement, and grouping.
 │   ├── panorama_database.py      # Panorama video to cube-face records and a rig database.
 │   ├── panorama_database_test.py # Image counts, decode commands, records, the database, and face orientation.
 │   └── train_gsplat_with_masks.py # simple_trainer entrypoint; reads JobParameters.

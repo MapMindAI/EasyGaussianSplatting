@@ -165,13 +165,23 @@ scripts/remap_unregistered.sh data/pano_mapping --triton-url <host>:<port>
 It matches each unregistered image with FlexGlue against its `--num-retrieval`
 (default 3) most similar registered images by SALAD descriptor, of any face and
 within `--max-retrieval-distance`, replacing earlier matches of those pairs that
-failed verification. If any pair verifies, it copies `sparse/` and
-`local_to_world.json` to `sparse_backup_<time>/`, reruns global mapping over all
-matches, and redoes the image selection. Otherwise the map is left as it is.
-Pass the `--frame-rate` mapping used. An interrupted run can be started again.
+failed verification. If any pair verifies, it reruns global mapping over all
+matches, then places each added part against the old map.
 
-Check the result when only a few pairs link two videos: a handful of links at
-one spot can place them wrongly. To go back, restore `sparse/` from the backup.
+Global mapping alone gets that placement wrong when a few dozen pairs link two
+parts of thousands of images. So the step takes the linking matches whose
+keypoints both have a 3D point, finds the scale, rotation, and position that at
+least 15 distinct points agree on, triangulates the whole map again, and runs
+bundle adjustment. A part without such agreement is left out.
+
+Once a part is placed, it copies the old `sparse/` and `local_to_world.json` to
+`sparse_backup_<time>/`, writes the joined map, and redoes the image selection;
+otherwise the map is left as it is. Pass the `--frame-rate` mapping used. An
+interrupted run can be started again. To add images to a map the step already
+replaced, restore `sparse/` from the backup first.
+
+GPS only aligns the finished map, so `horizontal_residual_rms_metres` in
+`local_to_world.json` checks the placement: compare it with the backup's.
 Run it before generating depths, whose scale follows the model.
 
 ## Leaving images out of training
