@@ -112,12 +112,15 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── gps.py                    # Capture GPS as face EXIF, UTM priors, and map alignment.
 │   ├── gps_test.py               # Track parsing, the fit, and the alignment.
 │   ├── mapping_pipeline_test.py  # Gravity levelling of the solved map.
+│   ├── remap_unregistered.py     # Images a mapping left out linked to its map, then mapped again.
+│   ├── remap_unregistered_test.py # Failed pairs dropped, and the backup before mapping again.
 │   ├── panorama_database.py      # Panorama video to cube-face records and a rig database.
 │   ├── panorama_database_test.py # Image counts, decode commands, records, the database, and face orientation.
 │   └── train_gsplat_with_masks.py # simple_trainer entrypoint; reads JobParameters.
 ├── scripts/
 │   ├── run_pipeline.sh           # Host: the whole pipeline in one `docker run`.
 │   ├── run_panorama_mapping.sh   # Container: stitch any INSV, cube-map mapping, image selection.
+│   ├── remap_unregistered.sh     # Container: link the images a mapping left out, and map again.
 │   ├── docker_common.sh          # Shared helpers for the host-side scripts.
 │   ├── gsplat_env.sh             # Container: activate the gsplat conda env.
 │   ├── gsplat_train.sh           # Container: train a splat from a workspace.

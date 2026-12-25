@@ -10,6 +10,7 @@ from mapping.triton.matching import (
     _retrieval_pairs,
     _sequential_pairs,
     match_features,
+    most_similar_pairs,
 )
 
 # One face, four frames: frames 0-1 from one video, 2-3 from the next.
@@ -46,6 +47,22 @@ def test_retrieval_skips_images_too_far_apart_by_gps():
     assert (10, 11) in pairs(np.inf)
     # The next most similar image within reach takes its place.
     assert pairs(100.0) == {(10, 12), (11, 13), (12, 13)}
+
+
+def test_most_similar_pairs_match_queries_only_to_candidates():
+    # The other query, 12, is the most similar to 11 but no candidate.
+    global_features = {
+        10: np.array([1.0, 1.0]), 11: np.array([1.0, 0.0]),
+        12: np.array([1.0, 0.0]), 13: np.array([1.0, 0.5]),
+    }
+
+    assert most_similar_pairs([11, 12], [10, 13], global_features, {}, 1, 100.0) == {
+        (11, 13), (12, 13)
+    }
+    # More neighbours than candidates pairs them all.
+    assert most_similar_pairs([11], [10, 13], global_features, {}, 3, 100.0) == {
+        (10, 11), (11, 13)
+    }
 
 
 def test_sequential_pairs_stop_at_video_boundaries():

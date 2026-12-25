@@ -152,6 +152,28 @@ write the masks and depths into `records/segmentations/` and `records/depths/`.
 `record.Image.meta` holds optional `META` metadata; its optional `int64 timestamp`
 is the capture time in Unix nanoseconds (UTC). Current writers leave it unset.
 
+## Adding images the map left out
+
+Global mapping keeps one connected set of images, so a video that no pair links
+to the rest is missing from `sparse/0/`. Inside the container, after
+`run_panorama_mapping.sh`:
+
+```
+scripts/remap_unregistered.sh data/pano_mapping --triton-url <host>:<port>
+```
+
+It matches each unregistered image with FlexGlue against its `--num-retrieval`
+(default 3) most similar registered images by SALAD descriptor, of any face and
+within `--max-retrieval-distance`, replacing earlier matches of those pairs that
+failed verification. If any pair verifies, it copies `sparse/` and
+`local_to_world.json` to `sparse_backup_<time>/`, reruns global mapping over all
+matches, and redoes the image selection. Otherwise the map is left as it is.
+Pass the `--frame-rate` mapping used. An interrupted run can be started again.
+
+Check the result when only a few pairs link two videos: a handful of links at
+one spot can place them wrongly. To go back, restore `sparse/` from the backup.
+Run it before generating depths, whose scale follows the model.
+
 ## Leaving images out of training
 
 `python3 -m mapping.image_selection <workspace>` reads `sparse/0/` and lists
