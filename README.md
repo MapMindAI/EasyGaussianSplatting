@@ -64,7 +64,8 @@ script keeps downloaded PyTorch model weights in the persistent Docker volume
 Existing person-segmentation masks are reused on later runs.
 
 Inside the container, `scripts/run_panorama_mapping.sh <workspace>` stitches
-and maps without training; see [doc/panorama_mapping.md](doc/panorama_mapping.md).
+and maps without training; `scripts/remap_unregistered.sh <workspace>` then tries to
+add the images that map left out. See [doc/panorama_mapping.md](doc/panorama_mapping.md).
 
 To stitch without reconstructing,
 `scripts/insta360/insta360_run_stitch.sh <workspace>` stitches every INSV under that

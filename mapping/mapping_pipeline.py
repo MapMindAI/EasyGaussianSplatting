@@ -124,8 +124,9 @@ def align_up_axis(reconstruction):
 
 
 def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
-                       gps_source=None):
-    """Reconstructs `<workspace_path>/database.db` into `sparse/`.
+                       gps_source=None, revise=None):
+    """Reconstructs `<workspace_path>/database.db` into `sparse/`. `revise`
+    maps the solved main model to the one to finish, or raises to write nothing.
 
     Levelling runs before any GPS alignment, which is then restricted to a turn
     about the vertical so it keeps that levelling: the track's altitudes are far
@@ -133,15 +134,17 @@ def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
     """
     workspace_path = Path(workspace_path)
     sparse_dir = workspace_path / "sparse"
-    sparse_dir.mkdir(parents=True, exist_ok=True)
     # The faces live in records, which point_colors reads; pycolmap requires an
     # existing image directory, so COLMAP gets an empty one and warns per image.
-    with tempfile.TemporaryDirectory() as no_images:
+    # It writes its models elsewhere, as sparse/ takes only the finished ones.
+    with tempfile.TemporaryDirectory() as no_images, tempfile.TemporaryDirectory() as unfinished:
         reconstructions = pycolmap.global_mapping(
-            workspace_path / "database.db", no_images, sparse_dir, build_global_mapper_options()
+            workspace_path / "database.db", no_images, unfinished, build_global_mapper_options()
         )
     if not reconstructions:
         raise RuntimeError("Global mapping produced no reconstruction")
+    if revise is not None:
+        reconstructions[0] = revise(reconstructions[0])
     with image_records(workspace_path / RECORDS_DIRECTORY) as records:
         for model in reconstructions.values():
             point_colors(model, records)
@@ -158,7 +161,7 @@ def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
                 gps.save_transform(
                     workspace_path, local_to_world, track.epsg, residuals, gps_source
                 )
-        # Rewritten over what global_mapping just wrote, which is the untilted map.
+        (sparse_dir / str(index)).mkdir(parents=True, exist_ok=True)
         model.write(sparse_dir / str(index))
         logging.info(
             f"Wrote {sparse_dir / str(index)}: {model.num_reg_images()} images, "
@@ -341,27 +344,26 @@ def run_matching_stage(workspace_path, triton_url, selection, frame_rate, matche
     logging.info(f"Stage 3/4: {matcher} matching")
     videos = sampled_videos(discover_required_videos(workspace_path), frame_rate)
     with image_records(workspace_path / RECORDS_DIRECTORY) as records:
-        def flexglue(threshold):
+        def threshold(name):
+            return MATCH_THRESHOLDS[name] if match_threshold is None else match_threshold
+
+        def flexglue():
             return FlexGlueMatcher(
-                triton_url, lambda name: decode(records.read(name)), threshold
+                triton_url, lambda name: decode(records.read(name)), threshold("flexglue")
             )
 
+        if matcher == "flexglue":
+            feature_matcher = flexglue()
+        else:
+            feature_matcher = LightGlueMatcher(triton_url, threshold("lightglue"))
         fallback_matcher = None
         if matcher == MERGED_MATCHER:
-            feature_matcher = LightGlueMatcher(triton_url, MATCH_THRESHOLDS["lightglue"])
             try:
-                fallback_matcher = flexglue(MATCH_THRESHOLDS["flexglue"])
+                fallback_matcher = flexglue()
             # What the Triton client and the in-process models raise for a missing model,
             # and an EasyTensorRT checkout older than FlexGlue.
             except (ValueError, FileNotFoundError, ImportError) as error:
                 logging.warning(f"FlexGlue is not available, matching with LightGlue only: {error}")
-        else:
-            if match_threshold is None:
-                match_threshold = MATCH_THRESHOLDS[matcher]
-            if matcher == "flexglue":
-                feature_matcher = flexglue(match_threshold)
-            else:
-                feature_matcher = LightGlueMatcher(triton_url, match_threshold)
         match_features(
             workspace_path,
             feature_matcher,
@@ -372,7 +374,7 @@ def run_matching_stage(workspace_path, triton_url, selection, frame_rate, matche
         )
 
 
-def run_mapping_stage(workspace_path, frame_rate):
+def run_mapping_stage(workspace_path, frame_rate, revise=None):
     # The GPS the database stage wrote to the face records, read without
     # touching the database.
     videos = sampled_videos(discover_required_videos(workspace_path), frame_rate)
@@ -383,7 +385,7 @@ def run_mapping_stage(workspace_path, frame_rate):
     # changed track or a changed alignment to reach the saved model.
     source = ", ".join(map(str, track.sources)) if track is not None else None
     logging.info("Stage 4/4: global mapping")
-    run_global_mapping(workspace_path, track, None, source)
+    run_global_mapping(workspace_path, track, None, source, revise)
     return workspace_path / "sparse" / "0"
 
 
@@ -409,8 +411,8 @@ def main():
                         default="lightglue",
                         help="model matching the SuperPoint keypoints; merged runs LightGlue, "
                              "then FlexGlue, if available, on the pairs left with too few "
-                             "matches; pairs already "
-                             "matched are kept, whichever matched them (default: lightglue)")
+                             "matches; pairs already matched are kept, whichever matched "
+                             "them (default: lightglue)")
     parser.add_argument("--match-threshold", type=float,
                         help="match score threshold (default: "
                              f"{MATCH_THRESHOLDS['lightglue']} for lightglue, "

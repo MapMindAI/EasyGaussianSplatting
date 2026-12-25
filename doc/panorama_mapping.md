@@ -29,9 +29,9 @@ and solves the scene with global SfM (GLOMAP):
    runs on the face downscaled to 960 pixels and the keypoints are scaled back,
    so `--face-size` sets the stored resolution rather than the detector's. Each
    image keeps its 512 strongest detections, LightGlue's exported input size.
-3. **Matching** — [LightGlue or FlexGlue](#choosing-the-matcher) over two sets of candidate pairs: each image
-   against the next `--num-sequential` images of the same cube face and video,
-   and against its `--num-retrieval` nearest images by SALAD descriptor.
+3. **Matching** — [LightGlue, FlexGlue, or both](#choosing-the-matcher) over two
+   sets of candidate pairs: each image against the next `--num-sequential`
+   images of the same cube face and video, and against its `--num-retrieval` nearest images by SALAD descriptor.
    Retrieval skips same-face images of the same video within
    `--num-retrieval-excluded` frames, which sequential matching already covers,
    so what it contributes is revisits of a place from elsewhere in the capture.
@@ -67,8 +67,10 @@ extraction. `--match-threshold` overrides the matcher's default score threshold.
 
 `--matcher merged` runs LightGlue, then FlexGlue on the pairs LightGlue leaves
 with fewer than the 15 geometrically verified matches COLMAP needs, and keeps
-whichever result verifies more. Both use their default thresholds. Where the
-FlexGlue models are missing, it logs a warning and matches with LightGlue only.
+whichever result verifies more. A wrong LightGlue result that still verifies 15
+matches is kept, so FlexGlue does not get to correct it. Both use their default
+thresholds. Where the FlexGlue models are missing, it logs a warning and matches
+with LightGlue only.
 
 Matching keeps the pairs `database.db` already holds, whichever matcher made
 them. To compare matchers, use a workspace copied before its matching stage.
@@ -149,6 +151,38 @@ write the masks and depths into `records/segmentations/` and `records/depths/`.
 
 `record.Image.meta` holds optional `META` metadata; its optional `int64 timestamp`
 is the capture time in Unix nanoseconds (UTC). Current writers leave it unset.
+
+## Adding images the map left out
+
+Global mapping keeps one connected set of images, so a video that no pair links
+to the rest is missing from `sparse/0/`. Inside the container, after
+`run_panorama_mapping.sh`:
+
+```
+scripts/remap_unregistered.sh data/pano_mapping --triton-url <host>:<port>
+```
+
+It matches each unregistered image with FlexGlue against its `--num-retrieval`
+(default 3) most similar registered images by SALAD descriptor, of any face and
+within `--max-retrieval-distance`, replacing earlier matches of those pairs that
+failed verification. If any pair verifies, it reruns global mapping over all
+matches, then places each added part against the old map.
+
+Global mapping alone gets that placement wrong when a few dozen pairs link two
+parts of thousands of images. So the step takes the linking matches whose
+keypoints both have a 3D point, finds the scale, rotation, and position that at
+least 15 distinct points agree on, triangulates the whole map again, and runs
+bundle adjustment. A part without such agreement is left out.
+
+Once a part is placed, it copies the old `sparse/` and `local_to_world.json` to
+`sparse_backup_<time>/`, writes the joined map, and redoes the image selection;
+otherwise the map is left as it is. Pass the `--frame-rate` mapping used. An
+interrupted run can be started again. To add images to a map the step already
+replaced, restore `sparse/` from the backup first.
+
+GPS only aligns the finished map, so `horizontal_residual_rms_metres` in
+`local_to_world.json` checks the placement: compare it with the backup's.
+Run it before generating depths, whose scale follows the model.
 
 ## Leaving images out of training
 

@@ -45,7 +45,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── onnx_models_test.py   # SALAD and FlexGlue inputs and SuperPoint keypoint scaling.
 │   │   ├── extraction.py         # Features into the database and its sidecar.
 │   │   ├── matching.py           # Pair selection and LightGlue or FlexGlue matching.
-│   │   ├── matching_test.py      # Pair selection within one video and GPS distance.
+│   │   ├── matching_test.py      # Pair selection within one video and GPS distance, and the fallback matcher.
 │   │   ├── segment_people.py     # Person and sky masks for the training images.
 │   │   └── segment_people_test.py # Mask helpers and the sky toggle.
 │   ├── depth/                    # Depth supervision; grouping and scale ported from ArSession.
@@ -112,12 +112,17 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── gps.py                    # Capture GPS as face EXIF, UTM priors, and map alignment.
 │   ├── gps_test.py               # Track parsing, the fit, and the alignment.
 │   ├── mapping_pipeline_test.py  # Gravity levelling of the solved map.
+│   ├── remap_unregistered.py     # Images a mapping left out linked to its map, mapped again, and joined.
+│   ├── remap_unregistered_test.py # Failed pairs dropped, and the backup before the map is replaced.
+│   ├── join_parts.py             # Weakly linked parts of a map placed by their matches.
+│   ├── join_parts_test.py        # A misplaced part, matches without agreement, and grouping.
 │   ├── panorama_database.py      # Panorama video to cube-face records and a rig database.
 │   ├── panorama_database_test.py # Image counts, decode commands, records, the database, and face orientation.
 │   └── train_gsplat_with_masks.py # simple_trainer entrypoint; reads JobParameters.
 ├── scripts/
 │   ├── run_pipeline.sh           # Host: the whole pipeline in one `docker run`.
 │   ├── run_panorama_mapping.sh   # Container: stitch any INSV, cube-map mapping, image selection.
+│   ├── remap_unregistered.sh     # Container: link the images a mapping left out, and map again.
 │   ├── docker_common.sh          # Shared helpers for the host-side scripts.
 │   ├── gsplat_env.sh             # Container: activate the gsplat conda env.
 │   ├── gsplat_train.sh           # Container: train a splat from a workspace.
