@@ -341,27 +341,26 @@ def run_matching_stage(workspace_path, triton_url, selection, frame_rate, matche
     logging.info(f"Stage 3/4: {matcher} matching")
     videos = sampled_videos(discover_required_videos(workspace_path), frame_rate)
     with image_records(workspace_path / RECORDS_DIRECTORY) as records:
-        def flexglue(threshold):
+        def threshold(name):
+            return MATCH_THRESHOLDS[name] if match_threshold is None else match_threshold
+
+        def flexglue():
             return FlexGlueMatcher(
-                triton_url, lambda name: decode(records.read(name)), threshold
+                triton_url, lambda name: decode(records.read(name)), threshold("flexglue")
             )
 
+        if matcher == "flexglue":
+            feature_matcher = flexglue()
+        else:
+            feature_matcher = LightGlueMatcher(triton_url, threshold("lightglue"))
         fallback_matcher = None
         if matcher == MERGED_MATCHER:
-            feature_matcher = LightGlueMatcher(triton_url, MATCH_THRESHOLDS["lightglue"])
             try:
-                fallback_matcher = flexglue(MATCH_THRESHOLDS["flexglue"])
+                fallback_matcher = flexglue()
             # What the Triton client and the in-process models raise for a missing model,
             # and an EasyTensorRT checkout older than FlexGlue.
             except (ValueError, FileNotFoundError, ImportError) as error:
                 logging.warning(f"FlexGlue is not available, matching with LightGlue only: {error}")
-        else:
-            if match_threshold is None:
-                match_threshold = MATCH_THRESHOLDS[matcher]
-            if matcher == "flexglue":
-                feature_matcher = flexglue(match_threshold)
-            else:
-                feature_matcher = LightGlueMatcher(triton_url, match_threshold)
         match_features(
             workspace_path,
             feature_matcher,
@@ -409,8 +408,8 @@ def main():
                         default="lightglue",
                         help="model matching the SuperPoint keypoints; merged runs LightGlue, "
                              "then FlexGlue, if available, on the pairs left with too few "
-                             "matches; pairs already "
-                             "matched are kept, whichever matched them (default: lightglue)")
+                             "matches; pairs already matched are kept, whichever matched "
+                             "them (default: lightglue)")
     parser.add_argument("--match-threshold", type=float,
                         help="match score threshold (default: "
                              f"{MATCH_THRESHOLDS['lightglue']} for lightglue, "

@@ -29,9 +29,9 @@ and solves the scene with global SfM (GLOMAP):
    runs on the face downscaled to 960 pixels and the keypoints are scaled back,
    so `--face-size` sets the stored resolution rather than the detector's. Each
    image keeps its 512 strongest detections, LightGlue's exported input size.
-3. **Matching** — [LightGlue or FlexGlue](#choosing-the-matcher) over two sets of candidate pairs: each image
-   against the next `--num-sequential` images of the same cube face and video,
-   and against its `--num-retrieval` nearest images by SALAD descriptor.
+3. **Matching** — [LightGlue, FlexGlue, or both](#choosing-the-matcher) over two
+   sets of candidate pairs: each image against the next `--num-sequential`
+   images of the same cube face and video, and against its `--num-retrieval` nearest images by SALAD descriptor.
    Retrieval skips same-face images of the same video within
    `--num-retrieval-excluded` frames, which sequential matching already covers,
    so what it contributes is revisits of a place from elsewhere in the capture.
@@ -67,8 +67,10 @@ extraction. `--match-threshold` overrides the matcher's default score threshold.
 
 `--matcher merged` runs LightGlue, then FlexGlue on the pairs LightGlue leaves
 with fewer than the 15 geometrically verified matches COLMAP needs, and keeps
-whichever result verifies more. Both use their default thresholds. Where the
-FlexGlue models are missing, it logs a warning and matches with LightGlue only.
+whichever result verifies more. A wrong LightGlue result that still verifies 15
+matches is kept, so FlexGlue does not get to correct it. Both use their default
+thresholds. Where the FlexGlue models are missing, it logs a warning and matches
+with LightGlue only.
 
 Matching keeps the pairs `database.db` already holds, whichever matcher made
 them. To compare matchers, use a workspace copied before its matching stage.

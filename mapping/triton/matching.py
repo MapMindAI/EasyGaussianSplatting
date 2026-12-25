@@ -233,10 +233,12 @@ def match_features(workspace_path, matcher, selection, video_starts, num_threads
                 _num_verified(matched) >= two_view_geometry_options.min_num_inliers
             ):
                 return matched, False
-            fallback_matched = match_with(fallback_matcher, pair)
-            if _num_verified(fallback_matched) > _num_verified(matched):
-                return fallback_matched, True
-            return matched, False
+            # A tie keeps the first.
+            return max(
+                (matched, False),
+                (match_with(fallback_matcher, pair), True),
+                key=lambda result: _num_verified(result[0]),
+            )
 
         results = zip(
             pairs, map_with_progress(match, pairs, "Matching", num_threads), strict=True
