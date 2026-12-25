@@ -98,8 +98,10 @@ def most_similar_pairs(query_ids, candidate_ids, global_features, positions, num
             dtype=np.float32,
         )
 
-    query_descriptors, query_positions = descriptors_and_positions(query_ids)
-    candidate_descriptors, candidate_positions = descriptors_and_positions(candidate_ids)
+    queries = descriptors_and_positions(query_ids)
+    candidates = queries if candidate_ids is query_ids else descriptors_and_positions(candidate_ids)
+    query_descriptors, query_positions = queries
+    candidate_descriptors, candidate_positions = candidates
 
     # Similarities a block of rows at a time: the whole N x N matrix is
     # 4 N^2 bytes, 10 GB at 50k images.
@@ -162,7 +164,7 @@ def _num_verified(matched):
     return 0 if matched is None else len(matched[1].inlier_matches)
 
 
-def match_pairs(database, pairs, matcher, num_threads=8, fallback_matcher=None):
+def match_pairs(database, pairs, matcher, num_threads, fallback_matcher=None):
     """Matches `pairs`, which `database` must hold no matches for, and writes
     each one's matches and verified two-view geometry into it. A pair `matcher`
     leaves with too few verified matches for COLMAP to use is matched again with

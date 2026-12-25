@@ -133,12 +133,12 @@ def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
     """
     workspace_path = Path(workspace_path)
     sparse_dir = workspace_path / "sparse"
-    sparse_dir.mkdir(parents=True, exist_ok=True)
     # The faces live in records, which point_colors reads; pycolmap requires an
     # existing image directory, so COLMAP gets an empty one and warns per image.
-    with tempfile.TemporaryDirectory() as no_images:
+    # It writes its models elsewhere, as sparse/ takes only the finished ones.
+    with tempfile.TemporaryDirectory() as no_images, tempfile.TemporaryDirectory() as unfinished:
         reconstructions = pycolmap.global_mapping(
-            workspace_path / "database.db", no_images, sparse_dir, build_global_mapper_options()
+            workspace_path / "database.db", no_images, unfinished, build_global_mapper_options()
         )
     if not reconstructions:
         raise RuntimeError("Global mapping produced no reconstruction")
@@ -158,7 +158,7 @@ def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
                 gps.save_transform(
                     workspace_path, local_to_world, track.epsg, residuals, gps_source
                 )
-        # Rewritten over what global_mapping just wrote, which is the untilted map.
+        (sparse_dir / str(index)).mkdir(parents=True, exist_ok=True)
         model.write(sparse_dir / str(index))
         logging.info(
             f"Wrote {sparse_dir / str(index)}: {model.num_reg_images()} images, "

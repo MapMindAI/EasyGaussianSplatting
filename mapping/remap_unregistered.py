@@ -50,7 +50,6 @@ def drop_failed_pairs(database, pairs):
                 if len(geometry.inlier_matches) >= MIN_VERIFIED_MATCHES:
                     continue
                 database.delete_two_view_geometry(*pair)
-            if database.exists_matches(*pair):
                 database.delete_matches(*pair)
             failed.append(pair)
     return failed
