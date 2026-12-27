@@ -2,8 +2,8 @@
 """Reconstruct a panorama video with learned features and global SfM.
 
 Four stages into one workspace: a cube-map rig database, SuperPoint/SALAD
-extraction, LightGlue matching, and `pycolmap.global_mapping`. The first three
-pick up where a previous run stopped rather than redoing their work; the
+extraction, LightGlue and/or FlexGlue matching, and `pycolmap.global_mapping`. The
+first three pick up where a previous run stopped rather than redoing their work; the
 mapping always reruns. `--stage` runs one stage alone, so each can run in its
 own process. The result is a cube-map reconstruction gsplat can train on
 directly.
@@ -25,12 +25,19 @@ from .triton.endpoint import add_endpoint_argument, optional_endpoint
 from .triton.extraction import GLOBAL_FEATURES_FILENAME, extract_features
 from .triton.matching import PairSelection, match_features
 from .triton.clients import (
-    FeatureMatcher,
+    FlexGlueMatcher,
     GlobalFeatureExtractor,
+    LightGlueMatcher,
     LocalFeatureExtractor,
 )
 from . import gps
-from .image_records import RECORDS_DIRECTORY, image_record_path, image_records, point_colors
+from .image_records import (
+    RECORDS_DIRECTORY,
+    decode,
+    image_record_path,
+    image_records,
+    point_colors,
+)
 from .panorama_database import (
     DEFAULT_FACES,
     FACE_AXES,
@@ -48,6 +55,12 @@ from .panorama_database import (
 _ROTATION_AVERAGING_REWEIGHTING = (
     pycolmap.RotationAveragingReweighting.INLIER_MATCH_COUNT
 )
+
+
+# Each matcher's default match score threshold.
+MATCH_THRESHOLDS = {"lightglue": 0.2, "flexglue": 0.1}
+# LightGlue, then FlexGlue on the pairs it fails, each at its default threshold.
+MERGED_MATCHER = "merged"
 
 
 def build_global_mapper_options():
@@ -111,8 +124,9 @@ def align_up_axis(reconstruction):
 
 
 def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
-                       gps_source=None):
-    """Reconstructs `<workspace_path>/database.db` into `sparse/`.
+                       gps_source=None, revise=None):
+    """Reconstructs `<workspace_path>/database.db` into `sparse/`. `revise`
+    maps the solved main model to the one to finish, or raises to write nothing.
 
     Levelling runs before any GPS alignment, which is then restricted to a turn
     about the vertical so it keeps that levelling: the track's altitudes are far
@@ -120,15 +134,17 @@ def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
     """
     workspace_path = Path(workspace_path)
     sparse_dir = workspace_path / "sparse"
-    sparse_dir.mkdir(parents=True, exist_ok=True)
     # The faces live in records, which point_colors reads; pycolmap requires an
     # existing image directory, so COLMAP gets an empty one and warns per image.
-    with tempfile.TemporaryDirectory() as no_images:
+    # It writes its models elsewhere, as sparse/ takes only the finished ones.
+    with tempfile.TemporaryDirectory() as no_images, tempfile.TemporaryDirectory() as unfinished:
         reconstructions = pycolmap.global_mapping(
-            workspace_path / "database.db", no_images, sparse_dir, build_global_mapper_options()
+            workspace_path / "database.db", no_images, unfinished, build_global_mapper_options()
         )
     if not reconstructions:
         raise RuntimeError("Global mapping produced no reconstruction")
+    if revise is not None:
+        reconstructions[0] = revise(reconstructions[0])
     with image_records(workspace_path / RECORDS_DIRECTORY) as records:
         for model in reconstructions.values():
             point_colors(model, records)
@@ -145,7 +161,7 @@ def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
                 gps.save_transform(
                     workspace_path, local_to_world, track.epsg, residuals, gps_source
                 )
-        # Rewritten over what global_mapping just wrote, which is the untilted map.
+        (sparse_dir / str(index)).mkdir(parents=True, exist_ok=True)
         model.write(sparse_dir / str(index))
         logging.info(
             f"Wrote {sparse_dir / str(index)}: {model.num_reg_images()} images, "
@@ -261,7 +277,7 @@ def capture_tracks(videos, video_fixes):
 
 def run_pipeline(workspace_path, triton_url, selection, frame_rate=2.0,
                  face_size=None, faces=DEFAULT_FACES, keypoint_threshold=0.015,
-                 match_threshold=0.2, num_threads=8, stage="all"):
+                 matcher="lightglue", match_threshold=None, num_threads=8, stage="all"):
     """Reconstructs all MP4 videos under `workspace_path` into `sparse/0/`,
     inferring on Triton at `triton_url`, or in-process when it is empty.
     `stage` "all" runs every stage, else only "database", "extraction",
@@ -273,13 +289,8 @@ def run_pipeline(workspace_path, triton_url, selection, frame_rate=2.0,
     if stage in ("all", "extraction"):
         run_extraction_stage(workspace_path, triton_url, keypoint_threshold, num_threads)
     if stage in ("all", "matching"):
-        logging.info("Stage 3/4: matching")
-        videos = sampled_videos(discover_required_videos(workspace_path), frame_rate)
-        match_features(
-            workspace_path,
-            FeatureMatcher(triton_url, match_threshold),
-            selection,
-            [video.start_frame_index for video in videos],
+        run_matching_stage(
+            workspace_path, triton_url, selection, frame_rate, matcher, match_threshold,
             num_threads,
         )
     if stage in ("all", "mapping"):
@@ -328,7 +339,42 @@ def run_extraction_stage(workspace_path, triton_url, keypoint_threshold, num_thr
         )
 
 
-def run_mapping_stage(workspace_path, frame_rate):
+def run_matching_stage(workspace_path, triton_url, selection, frame_rate, matcher,
+                       match_threshold, num_threads):
+    logging.info(f"Stage 3/4: {matcher} matching")
+    videos = sampled_videos(discover_required_videos(workspace_path), frame_rate)
+    with image_records(workspace_path / RECORDS_DIRECTORY) as records:
+        def threshold(name):
+            return MATCH_THRESHOLDS[name] if match_threshold is None else match_threshold
+
+        def flexglue():
+            return FlexGlueMatcher(
+                triton_url, lambda name: decode(records.read(name)), threshold("flexglue")
+            )
+
+        if matcher == "flexglue":
+            feature_matcher = flexglue()
+        else:
+            feature_matcher = LightGlueMatcher(triton_url, threshold("lightglue"))
+        fallback_matcher = None
+        if matcher == MERGED_MATCHER:
+            try:
+                fallback_matcher = flexglue()
+            # What the Triton client and the in-process models raise for a missing model,
+            # and an EasyTensorRT checkout older than FlexGlue.
+            except (ValueError, FileNotFoundError, ImportError) as error:
+                logging.warning(f"FlexGlue is not available, matching with LightGlue only: {error}")
+        match_features(
+            workspace_path,
+            feature_matcher,
+            selection,
+            [video.start_frame_index for video in videos],
+            num_threads,
+            fallback_matcher,
+        )
+
+
+def run_mapping_stage(workspace_path, frame_rate, revise=None):
     # The GPS the database stage wrote to the face records, read without
     # touching the database.
     videos = sampled_videos(discover_required_videos(workspace_path), frame_rate)
@@ -339,7 +385,7 @@ def run_mapping_stage(workspace_path, frame_rate):
     # changed track or a changed alignment to reach the saved model.
     source = ", ".join(map(str, track.sources)) if track is not None else None
     logging.info("Stage 4/4: global mapping")
-    run_global_mapping(workspace_path, track, None, source)
+    run_global_mapping(workspace_path, track, None, source, revise)
     return workspace_path / "sparse" / "0"
 
 
@@ -361,8 +407,16 @@ def main():
                              f"(default: {','.join(DEFAULT_FACES)})")
     parser.add_argument("--keypoint-threshold", type=float, default=0.015,
                         help="SuperPoint detection score threshold (default: 0.015)")
-    parser.add_argument("--match-threshold", type=float, default=0.2,
-                        help="LightGlue match score threshold (default: 0.2)")
+    parser.add_argument("--matcher", choices=(*MATCH_THRESHOLDS, MERGED_MATCHER),
+                        default="lightglue",
+                        help="model matching the SuperPoint keypoints; merged runs LightGlue, "
+                             "then FlexGlue, if available, on the pairs left with too few "
+                             "matches; pairs already matched are kept, whichever matched "
+                             "them (default: lightglue)")
+    parser.add_argument("--match-threshold", type=float,
+                        help="match score threshold (default: "
+                             f"{MATCH_THRESHOLDS['lightglue']} for lightglue, "
+                             f"{MATCH_THRESHOLDS['flexglue']} for flexglue; not used by merged)")
     parser.add_argument("--num-sequential", type=int, default=PairSelection.num_sequential,
                         help="same-face images ahead of each image to match "
                              f"(default: {PairSelection.num_sequential})")
@@ -373,16 +427,23 @@ def main():
                         default=PairSelection.num_retrieval_excluded,
                         help="same-face frames on either side that retrieval skips "
                              f"(default: {PairSelection.num_retrieval_excluded})")
+    parser.add_argument("--max-retrieval-distance", type=float,
+                        default=PairSelection.max_retrieval_distance,
+                        help="metres apart, horizontally, beyond which retrieval skips two "
+                             "images that both have GPS; inf disables it "
+                             f"(default: {PairSelection.max_retrieval_distance})")
     parser.add_argument("--num-threads", type=int, default=8,
                         help="worker threads calling the models (default: 8)")
     parser.add_argument("--stage", default="all",
                         choices=("all", "database", "extraction", "matching", "mapping"),
                         help="database: cube-map images, database, and GPS; "
                              "extraction: SuperPoint/SALAD features; "
-                             "matching: pair selection and LightGlue; "
+                             "matching: pair selection and --matcher; "
                              "mapping: global mapping of a matched database "
                              "(default: all)")
     args = parser.parse_args()
+    if args.matcher == MERGED_MATCHER and args.match_threshold is not None:
+        parser.error("--match-threshold needs --matcher lightglue or flexglue")
     logging.info(f"Parameters: {vars(args)}")
 
     model_dir = run_pipeline(
@@ -392,11 +453,13 @@ def main():
             num_sequential=args.num_sequential,
             num_retrieval=args.num_retrieval,
             num_retrieval_excluded=args.num_retrieval_excluded,
+            max_retrieval_distance=args.max_retrieval_distance,
         ),
         frame_rate=args.frame_rate,
         face_size=args.face_size,
         faces=parse_faces(args.faces),
         keypoint_threshold=args.keypoint_threshold,
+        matcher=args.matcher,
         match_threshold=args.match_threshold,
         num_threads=args.num_threads,
         stage=args.stage,

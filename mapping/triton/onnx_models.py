@@ -1,7 +1,7 @@
-"""SuperPoint, LightGlue, and SALAD run in-process with ONNX Runtime.
+"""SuperPoint, LightGlue, FlexGlue, and SALAD run in-process with ONNX Runtime.
 
 The same ONNX models EasyTensorRT's Triton server serves, read from its
-`model_repository/`, behind the `run` of its Triton clients, so the adapters in
+`model_repository/`, behind the methods of its Triton clients, so the adapters in
 `clients.py` take either.
 """
 from __future__ import annotations
@@ -99,7 +99,7 @@ class SuperPoint:
 
 
 class LightGlue:
-    def __init__(self, match_thresh=0.2):
+    def __init__(self, match_thresh):
         self._session = _Model("lightglue")
         self._match_threshold = np.array([[match_thresh]], dtype=np.float32)
 
@@ -115,6 +115,40 @@ class LightGlue:
             },
         )
         return match_indices[0], scores[0]
+
+
+class FlexGlue:
+    """triton_client/flexglue.py's `describe` and `match`, with its other defaults."""
+
+    def __init__(self, filter_threshold):
+        self._descriptor = _Model("flexglue_descriptor")
+        self._matcher = _Model("flexglue_matcher")
+        self._input_size = self._descriptor.input_shape[-1]
+        self._thresholds = {
+            "filter_threshold": np.array([filter_threshold], dtype=np.float32),
+            "max_distance_px": np.array([3.0], dtype=np.float32),
+            "min_covisibility": np.array([0.0], dtype=np.float32),
+        }
+
+    def describe(self, image_bgr):
+        rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+        resized = cv2.resize(rgb, (self._input_size, self._input_size))
+        return self._descriptor.run(["features"], {"image": resized.transpose(2, 0, 1)[None]})[0]
+
+    def match(self, features0, features1, kpts0, kpts1, image_shape0, image_shape1):
+        matches, scores, covisibility = self._matcher.run(
+            ["matches0", "mscores0", "covisibility_score"],
+            {
+                "features0": features0, "features1": features1,
+                # FlexGlue puts the first pixel's center at (0.5, 0.5).
+                "kpts0": np.asarray(kpts0, dtype=np.float32)[None] + 0.5,
+                "kpts1": np.asarray(kpts1, dtype=np.float32)[None] + 0.5,
+                "image_size0": np.array([image_shape0[::-1]], dtype=np.float32),
+                "image_size1": np.array([image_shape1[::-1]], dtype=np.float32),
+                **self._thresholds,
+            },
+        )
+        return matches[0], scores[0], float(covisibility[0])
 
 
 def salad_input(image_bgr, input_size):

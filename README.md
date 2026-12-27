@@ -2,7 +2,7 @@
 
 An end-to-end pipeline for turning Insta360 and DJI 360° captures into Gaussian Splatting
 reconstructions. Each panorama frame is reprojected into a rig of pinhole cube
-faces, matched with learned features (SuperPoint, LightGlue, and SALAD served
+faces, matched with learned features (SuperPoint, LightGlue or FlexGlue, and SALAD served
 over gRPC by [EasyTensorRT](https://github.com/MapMindAI/EasyTensorRT)), and
 solved with global SfM.
 
@@ -14,7 +14,7 @@ flowchart TD
     OSV["DJI OSV"] --> DEXPORT["Export panorama MP4"] --> IFACES
     IFACES --> FEATURES["SuperPoint + SALAD features"]
     TRITON["Triton models"] --> FEATURES
-    FEATURES --> MATCH["LightGlue matching"] --> SFM["Global SfM"] --> LEVEL["Gravity levelling"]
+    FEATURES --> MATCH["LightGlue or FlexGlue matching"] --> SFM["Global SfM"] --> LEVEL["Gravity levelling"]
     TRITON --> MATCH
     SRT["DJI SRT or Insta360 LRV GPS"] --> RECORDGPS["Face record GPS"]
     IFACES --> RECORDGPS --> ALIGN["Optional GPS alignment"]
@@ -64,7 +64,8 @@ script keeps downloaded PyTorch model weights in the persistent Docker volume
 Existing person-segmentation masks are reused on later runs.
 
 Inside the container, `scripts/run_panorama_mapping.sh <workspace>` stitches
-and maps without training; see [doc/panorama_mapping.md](doc/panorama_mapping.md).
+and maps without training; `scripts/remap_unregistered.sh <workspace>` then tries to
+add the images that map left out. See [doc/panorama_mapping.md](doc/panorama_mapping.md).
 
 To stitch without reconstructing,
 `scripts/insta360/insta360_run_stitch.sh <workspace>` stitches every INSV under that

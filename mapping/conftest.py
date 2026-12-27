@@ -6,7 +6,7 @@ import sys
 import types
 
 _clients = types.ModuleType("mapping.triton.clients")
-for _name in ("FeatureMatcher", "GlobalFeatureExtractor", "LocalFeatureExtractor",
-              "LocalFeatures"):
+for _name in ("FlexGlueMatcher", "GlobalFeatureExtractor", "LightGlueMatcher",
+              "LocalFeatureExtractor", "LocalFeatures", "MatchImage"):
     setattr(_clients, _name, type(_name, (), {}))
 sys.modules.setdefault("mapping.triton.clients", _clients)
