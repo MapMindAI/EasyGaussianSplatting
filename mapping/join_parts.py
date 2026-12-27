@@ -147,6 +147,7 @@ def estimate_placement(base, part):
 def refine(model, database_path):
     """Triangulates `model` again from its poses, so that matches between the
     joined parts become shared points, and adjusts poses and points."""
+    logging.info("Refining the joined map")
     # As build_global_mapper_options: a cube-map rig's calibration is exact.
     triangulation = pycolmap.IncrementalPipelineOptions()
     triangulation.triangulation.ignore_two_view_tracks = False
@@ -170,10 +171,10 @@ def refine(model, database_path):
     return model
 
 
-def join_parts(model, database_path, base_names):
-    """`model` with every part outside the images in `base_names` placed against
-    them by its matches. A part whose matches agree on no placement is removed;
-    None when that leaves nothing to add."""
+def place_parts(model, database_path, base_names):
+    """Moves every part of `model` outside the images in `base_names`, with its
+    points, to where its matches place it against them, and removes a part whose
+    matches agree on no placement. Returns whether any part was placed."""
     images = [image for image in model.images.values() if image.has_pose]
     base_ids = {image.image_id for image in images if image.name in base_names}
     frame_of = {
@@ -191,18 +192,18 @@ def join_parts(model, database_path, base_names):
         placement, agreeing = placed
         logging.info(f"Placed {len(part_ids)} images at scale {placement.scale:.3f}, "
                      f"{agreeing.sum()} of {len(agreeing)} matched points agreeing")
-        placements.append((frame_ids, placement))
+        placements.append((frame_ids, part_ids, placement))
     if unplaced:
         logging.warning(f"Left out {sum(map(len, unplaced))} frames in {len(unplaced)} parts "
                         "whose matches agree on no placement")
-    if not placements:
-        return None
-    for frame_ids, placement in placements:
+    for frame_ids, part_ids, placement in placements:
         for frame_id in frame_ids:
             frame = model.frame(frame_id)
             frame.rig_from_world = placement.transform_camera_world(frame.rig_from_world)
+        for point in model.points3D.values():
+            if point.track.elements[0].image_id in part_ids:
+                point.xyz = placement * point.xyz
     for frame_ids in unplaced:
         for frame_id in frame_ids:
             model.deregister_frame(frame_id)
-    logging.info("Refining the joined map")
-    return refine(model, database_path)
+    return bool(placements)

@@ -33,7 +33,7 @@ def test_drops_only_the_pairs_without_enough_verified_matches(tmp_path):
         assert not database.exists_two_view_geometry(1, 3)
 
 
-@pytest.mark.parametrize("num_linked,joined", [(0, None), (2, None), (2, "joined")])
+@pytest.mark.parametrize("num_linked,joined", [(0, False), (2, False), (2, True)])
 def test_the_map_is_backed_up_and_replaced_only_when_a_part_joined(
         tmp_path, monkeypatch, num_linked, joined):
     model = tmp_path / "sparse" / "0" / "images.bin"
@@ -48,15 +48,17 @@ def test_the_map_is_backed_up_and_replaced_only_when_a_part_joined(
     monkeypatch.setattr(remap_unregistered, "discover_required_videos", lambda _: [])
     monkeypatch.setattr(remap_unregistered, "check_sampling", lambda *_: None)
     monkeypatch.setattr(remap_unregistered, "registered_names", lambda _: {"front/0.jpg"})
-    monkeypatch.setattr(remap_unregistered, "link_unregistered", lambda *_: num_linked)
-    monkeypatch.setattr(remap_unregistered, "join_parts", lambda *_: joined)
+    monkeypatch.setattr(remap_unregistered, "link_unregistered", lambda *_: (set(), num_linked))
+    monkeypatch.setattr(remap_unregistered, "link_overlapping", lambda *_: 0)
+    monkeypatch.setattr(remap_unregistered, "place_parts", lambda *_: joined)
+    monkeypatch.setattr(remap_unregistered, "refine", lambda *_: "joined")
     monkeypatch.setattr(remap_unregistered, "run_mapping_stage", run_mapping_stage)
     monkeypatch.setattr(sys, "argv", ["remap_unregistered", "--workspace_path", str(tmp_path)])
 
     main()
 
     backups = list(tmp_path.glob("sparse_backup_*"))
-    if joined is None:
+    if not joined:
         assert model.read_text() == "old" and not backups
     else:
         assert model.read_text() == "joined"
@@ -82,4 +84,4 @@ def test_counts_the_links_an_interrupted_run_left(tmp_path, monkeypatch):
     # Of the pairs (1, 3) and (2, 3), the earlier run linked the first.
     assert remap_unregistered.link_unregistered(
         tmp_path, None, {"0.jpg", "1.jpg"}, 3, 100.0, 1
-    ) == 1
+    ) == ({(1, 3), (2, 3)}, 1)

@@ -173,10 +173,18 @@ matches, then places each added part against the old map.
 Global mapping alone gets that placement wrong when a few dozen pairs link two
 parts of thousands of images. So the step takes the linking matches whose
 keypoints both have a 3D point, finds the scale, rotation, and position that at
-least 15 distinct points agree on, and moves the part by them as one piece. It
-then triangulates the whole map again and runs bundle adjustment with every pose
-and point free, so the parts can still bend slightly; camera intrinsics and the
-cube-face rig stay fixed. A part without such agreement is left out.
+least 15 distinct points agree on, and moves the part by them as one piece. A
+part without such agreement is left out.
+
+The placed map shows which images see the same scene, so a second pass matches
+the `--num-overlap-pairs` (default 500, `0` disables it) untried pairs whose
+images see most of each other's points from similar directions, spread over the
+capture, and places the parts again with the links it finds. It adds links to a
+placement; it cannot help when the first pass finds none.
+
+The step then triangulates the whole map again and runs bundle adjustment with
+every pose and point free, so the parts can still bend slightly; camera
+intrinsics and the cube-face rig stay fixed.
 
 Once a part is placed, it copies the old `sparse/` and `local_to_world.json` to
 `sparse_backup_<time>/`, writes the joined map, and redoes the image selection;

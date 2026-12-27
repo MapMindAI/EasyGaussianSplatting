@@ -4,7 +4,7 @@ import numpy as np
 import pycolmap
 import pytest
 
-from mapping.join_parts import connected_parts, join_parts
+from mapping.join_parts import connected_parts, place_parts, refine
 
 NUM_BASE_FRAMES = 6
 
@@ -58,7 +58,13 @@ def test_a_misplaced_part_is_returned_to_its_place(scene):
         0.4, pycolmap.Rotation3d(np.array([0.0, 0.1, 0.0])), np.array([3.0, -1.0, 2.0])
     ))
 
-    joined = join_parts(model, database_path, base_names)
+    assert place_parts(model, database_path, base_names)
+    # The points moved along, so placing the part again leaves it where it is.
+    placed_centers = centers(model)
+    assert place_parts(model, database_path, base_names)
+    for name, center in centers(model).items():
+        np.testing.assert_allclose(center, placed_centers[name], atol=1e-2)
+    joined = refine(model, database_path)
 
     names = sorted(true_centers)
     joined_centers = centers(joined)
@@ -82,7 +88,7 @@ def test_nothing_is_joined_when_the_matches_agree_on_no_placement(scene):
     rng = np.random.default_rng(0)
     for point in model.points3D.values():
         point.xyz = rng.uniform(-1, 1, 3)
-    assert join_parts(model, database_path, base_names) is None
+    assert not place_parts(model, database_path, base_names)
 
 
 def test_frames_are_grouped_by_the_pairs_connecting_them():

@@ -4,7 +4,8 @@
 Each image missing from sparse/0 is matched with FlexGlue against its most
 similar registered images by SALAD descriptor. When any of these pairs verifies,
 global mapping reruns over the whole database, and those matches place the added
-images against the old map, which is copied aside first.
+images against the old map, which is copied aside first. The placed map then
+shows which further pairs see the same scene; their matches refine the placement.
 
 See doc/panorama_mapping.md.
 """
@@ -20,7 +21,7 @@ from pycolmap import logging
 from . import gps
 from .export_records import check_sampling
 from .image_records import RECORDS_DIRECTORY, decode, image_records
-from .join_parts import join_parts
+from .join_parts import place_parts, refine, verified_pairs
 from .mapping_pipeline import MATCH_THRESHOLDS, discover_required_videos, run_mapping_stage
 from .panorama_database import sampled_videos
 from .triton.clients import FlexGlueMatcher
@@ -33,6 +34,7 @@ from .triton.matching import (
     match_pairs,
     most_similar_pairs,
 )
+from .view_overlap import overlapping_pairs
 
 
 class NothingJoinedError(Exception):
@@ -61,35 +63,64 @@ def drop_failed_pairs(database, pairs):
     return failed
 
 
-def link_unregistered(workspace_path, triton_url, registered, num_retrieval,
-                      max_retrieval_distance, num_threads):
-    """Matches the images not named in `registered` to those that are. Returns
-    the number of pairs linking the two, counting those an earlier run matched."""
-    global_features = read_global_features(workspace_path / GLOBAL_FEATURES_FILENAME)
-    with pycolmap.Database.open(workspace_path / "database.db") as database, \
-            image_records(workspace_path / RECORDS_DIRECTORY) as records:
-        registered_ids, unregistered_ids = [], []
-        for image in database.read_all_images():
-            (registered_ids if image.name in registered else unregistered_ids).append(
-                image.image_id
-            )
-        logging.info(f"{len(unregistered_ids)} of "
-                     f"{len(registered_ids) + len(unregistered_ids)} images are not registered")
-        if not unregistered_ids:
-            return 0
+def image_ids_by_registration(images, registered):
+    """The ids of the `images` named in `registered`, and those of the others."""
+    registered_ids, unregistered_ids = [], []
+    for image in images:
+        (registered_ids if image.name in registered else unregistered_ids).append(image.image_id)
+    return registered_ids, unregistered_ids
 
-        candidates = most_similar_pairs(
-            unregistered_ids, registered_ids, global_features, horizontal_positions(database),
-            num_retrieval, max_retrieval_distance,
-        )
+
+def match_with_flexglue(workspace_path, database, pairs, triton_url, num_threads):
+    """Matches those of `pairs` the database holds no usable matches for. Returns
+    how many of `pairs` it then holds usable ones for."""
+    with image_records(workspace_path / RECORDS_DIRECTORY) as records:
         matcher = FlexGlueMatcher(
             triton_url, lambda name: decode(records.read(name)), MATCH_THRESHOLDS["flexglue"]
         )
-        pairs = drop_failed_pairs(database, candidates)
-        num_linked = len(candidates) - len(pairs)
-        logging.info(f"Selected {len(candidates)} pairs with registered images, "
-                     f"{num_linked} already linked, {len(pairs)} to match")
-        return num_linked + match_pairs(database, pairs, matcher, num_threads)
+        to_match = drop_failed_pairs(database, pairs)
+        num_linked = len(pairs) - len(to_match)
+        logging.info(f"Selected {len(pairs)} pairs with registered images, "
+                     f"{num_linked} already linked, {len(to_match)} to match")
+        return num_linked + match_pairs(database, to_match, matcher, num_threads)
+
+
+def link_unregistered(workspace_path, triton_url, registered, num_retrieval,
+                      max_retrieval_distance, num_threads):
+    """Matches the images not named in `registered` to the most similar of those
+    that are. Returns the pairs tried, and how many of them link the two."""
+    global_features = read_global_features(workspace_path / GLOBAL_FEATURES_FILENAME)
+    with pycolmap.Database.open(workspace_path / "database.db") as database:
+        registered_ids, unregistered_ids = image_ids_by_registration(
+            database.read_all_images(), registered
+        )
+        logging.info(f"{len(unregistered_ids)} of "
+                     f"{len(registered_ids) + len(unregistered_ids)} images are not registered")
+        if not unregistered_ids:
+            return set(), 0
+        pairs = most_similar_pairs(
+            unregistered_ids, registered_ids, global_features, horizontal_positions(database),
+            num_retrieval, max_retrieval_distance,
+        )
+        return pairs, match_with_flexglue(
+            workspace_path, database, pairs, triton_url, num_threads
+        )
+
+
+def link_overlapping(workspace_path, triton_url, model, registered, tried, num_pairs,
+                     num_threads):
+    """Matches the images added to `model` to those named in `registered` that it
+    shows seeing the same points, leaving out the pairs `tried` or already linked.
+    Returns the number of new links."""
+    logging.info("Selecting pairs that overlap in the joined map")
+    registered_ids, added_ids = image_ids_by_registration(
+        (image for image in model.images.values() if image.has_pose), registered
+    )
+    database_path = workspace_path / "database.db"
+    linked = {tuple(sorted(pair[:2])) for pair in verified_pairs(database_path)}
+    pairs = overlapping_pairs(model, registered_ids, added_ids, num_pairs, tried | linked)
+    with pycolmap.Database.open(database_path) as database:
+        return match_with_flexglue(workspace_path, database, pairs, triton_url, num_threads)
 
 
 def back_up_model(workspace_path):
@@ -118,6 +149,9 @@ def main():
                         help="metres apart, horizontally, beyond which two images that both "
                              "have GPS are not matched; inf disables it "
                              f"(default: {PairSelection.max_retrieval_distance})")
+    parser.add_argument("--num-overlap-pairs", type=int, default=500,
+                        help="further pairs to match, chosen by what the images see in the "
+                             "joined map; 0 disables it (default: 500)")
     parser.add_argument("--num-threads", type=int, default=8,
                         help="worker threads calling the models (default: 8)")
     args = parser.parse_args()
@@ -130,8 +164,9 @@ def main():
         sampled_videos(discover_required_videos(workspace_path), args.frame_rate),
     )
     registered = registered_names(workspace_path / "sparse" / "0")
-    num_linked = link_unregistered(
-        workspace_path, optional_endpoint(args.triton_url), registered, args.num_retrieval,
+    triton_url = optional_endpoint(args.triton_url)
+    tried, num_linked = link_unregistered(
+        workspace_path, triton_url, registered, args.num_retrieval,
         args.max_retrieval_distance, args.num_threads,
     )
     if num_linked == 0:
@@ -142,9 +177,15 @@ def main():
 
     def join_to_old_map(model):
         nonlocal backup_path
-        joined = join_parts(model, workspace_path / "database.db", registered)
-        if joined is None:
+        database_path = workspace_path / "database.db"
+        if not place_parts(model, database_path, registered):
             raise NothingJoinedError
+        if args.num_overlap_pairs > 0 and link_overlapping(
+            workspace_path, triton_url, model, registered, tried, args.num_overlap_pairs,
+            args.num_threads,
+        ):
+            place_parts(model, database_path, registered)
+        joined = refine(model, database_path)
         backup_path = back_up_model(workspace_path)
         return joined
 

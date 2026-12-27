@@ -116,6 +116,8 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── remap_unregistered_test.py # Failed pairs dropped, and the backup before the map is replaced.
 │   ├── join_parts.py             # Weakly linked parts of a map placed by their matches.
 │   ├── join_parts_test.py        # A misplaced part, matches without agreement, and grouping.
+│   ├── view_overlap.py           # Image pairs a map shows seeing the same points.
+│   ├── view_overlap_test.py      # Ranking by shared view, the spread, and images with few points.
 │   ├── panorama_database.py      # Panorama video to cube-face records and a rig database.
 │   ├── panorama_database_test.py # Image counts, decode commands, records, the database, and face orientation.
 │   └── train_gsplat_with_masks.py # simple_trainer entrypoint; reads JobParameters.
