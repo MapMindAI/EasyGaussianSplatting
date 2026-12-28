@@ -26,10 +26,9 @@ cap_max: 30000000
 # Relocate Gaussians at or below this opacity during refinement.
 min_opacity: 0.005
 mcmc_prune_keep_cap_max: true
-# Split detailed Gaussians into half of MCMC's dead rows: at 10M Gaussians,
-# -0.023 LPIPS and +0.009 SSIM, sharper close-range texture (wiki: Development -
-# Close-Range Detail in MCMC).
-mcmc_detail_split_enabled: true
+# Splitting detailed Gaussians helped at 10M Gaussians (wiki: Development -
+# Close-Range Detail in MCMC), but cost 0.1 and 0.7 dB PSNR on two 30M captures.
+mcmc_detail_split_enabled: false
 
 # Spherical-harmonic degree for view-dependent colour.
 sh_degree: 0
@@ -41,11 +40,12 @@ packed: false
 
 # Gaussian learning rates.
 # Positions are scaled by the scene size internally, so keep means_lr small.
-means_lr: 0.00016
+# 0.00005 beat 0.0001 and 0.000025 at 30M Gaussians.
+means_lr: 0.00005
 scales_lr: 0.005
-# 0.001 keeps MCMC relocation near 75k Gaussians per refinement; 0.005 with
-# min_opacity 0.01 relocated ~11M and scored 1.9 dB PSNR lower.
-opacities_lr: 0.001
+# Beat 0.001 and 0.003 here. With a higher min_opacity and means_lr it relocated
+# ~11M Gaussians per refinement, 1.9 dB PSNR lower: watch "Relocated" in the log.
+opacities_lr: 0.005
 quats_lr: 0.001
 
 # Generate masks before training when none are supplied.

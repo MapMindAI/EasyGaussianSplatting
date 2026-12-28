@@ -159,9 +159,9 @@ for measured comparisons.
 The Gaussian learning rates match `simple_trainer`, except `opacities_lr` 0.005
 with `min_opacity` 0.01 and `opacity_reg_weight` 0.01, the best cell of the
 [opacity grid sweep](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Opacity-Grid-Sweep).
-`gsplat_train_large.proto.txt` lowers them to 0.001 and 0.005: at 30M Gaussians
-the higher rate kept relocating a third of them and cost 1.9 dB PSNR. Override
-them as `means_lr`, `scales_lr`, `opacities_lr`, `quats_lr`, `sh0_lr` or
+`gsplat_train_large.proto.txt` lowers `min_opacity` and `means_lr` to limit
+relocation at 30M Gaussians; its comments hold the measurements. Override the
+rates as `means_lr`, `scales_lr`, `opacities_lr`, `quats_lr`, `sh0_lr` or
 `shN_lr`; `pose_opt_lr` applies when `pose_opt` is true.
 
 Every `test_every`-th image (default 8) is held out of training and rendered,
@@ -264,8 +264,7 @@ by opacity. With `mcmc_detail_split_enabled`, each refinement first gives part
 of those dead rows to splits: Gaussians whose training views show a mid-sized
 footprint with a high absolute screen-space gradient, preferring close views,
 are split in two along their longest axis. `cap_max`, addition, noise, and the
-relocation of the remaining dead rows are unchanged. It is off by default and
-on in `gsplat_train_large.proto.txt`.
+relocation of the remaining dead rows are unchanged. It is off by default.
 
 ```text
 mcmc_detail_split_enabled: true
@@ -299,6 +298,7 @@ the parent, the other takes a dead row; both start with empty Adam state.
 At 10M Gaussians on a 1k-panorama capture it improved held-out LPIPS by 0.023
 and SSIM by 0.009 at equal PSNR, resolving close-range texture
 ([comparison](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Development---MCMC-Close-Range-Detail)).
+At 30M it cost 0.1 and 0.7 dB PSNR on two captures.
 It needs one GPU and no `with_eval3d`, cannot be combined with significance
 pruning, and keeps four per-Gaussian sums resident: 480 MB at 30M Gaussians.
 
