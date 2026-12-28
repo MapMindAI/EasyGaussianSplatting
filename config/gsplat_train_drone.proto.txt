@@ -1,0 +1,65 @@
+# Determined by the benchmark running in https://github.com/MapMindAI/EasyGaussianSplatting/pull/47
+#  using a data set of 1k panorama images (6k cube images), of various height and detail levels.
+#
+# 1. reference to https://github.com/MapMindAI/EasyGaussianSplatting/pull/45, the current gsplat
+#    code has bug, when cap_max of MCMC went large, mostly came from re-localization of points.
+#    As a result, we need to manage to decrease the re-localization count. we could
+#    * decrease the learning rates.
+#    * decrease opacity_reg_weight and scale_reg_weight.
+
+
+# Number of optimization steps and evaluation/save schedule.
+iterations: 50000
+# Hold out every test_every-th image for the final evaluation; raise it on large captures.
+test_every: 64
+# COLMAP image downsample factor used by the trainer.
+data_factor: 1
+# Weight of the mean-opacity penalty (gsplat opacity_reg).
+opacity_reg_weight: 0.01
+# Weight of the mean-scale penalty (gsplat scale_reg).
+scale_reg_weight: 0.01
+
+# Last iteration at which densification runs.
+refine_stop_iter: 40000
+
+# Densification strategy: STRATEGY_DEFAULT or STRATEGY_MCMC.
+strategy: STRATEGY_MCMC
+# MCMC only: Gaussian count to converge to. Ignored by STRATEGY_DEFAULT.
+cap_max: 20000000
+# MCMC only: relocate Gaussians at or below this opacity during refinement.
+min_opacity: 0.01
+
+# Spherical-harmonic degree for view-dependent colour.
+sh_degree: 0
+# Weight of the SSIM term in the loss; the rest is L1. 0.5 beat gsplat's 0.2
+# on every metric at no cost.
+ssim_lambda: 0.5
+# Packed rasterization: less GPU memory, slightly slower.
+packed: false
+
+# Gaussian learning rates. These match simple_trainer's defaults.
+# Positions are scaled by the scene size internally, so keep means_lr small.
+means_lr: 0.00016
+scales_lr: 0.005
+opacities_lr: 0.005
+quats_lr: 0.001
+
+# Generate masks before training when none are supplied.
+# Mask R-CNN masks people; U²-Net (models/skyseg.onnx) masks sky.
+mask_people: false
+mask_sky: false
+# Colour the splats are composited over, in [0, 1] per channel. Leave it out
+# and gsplat renders onto black instead. See doc/local_gsplat_training.md.
+background_color { red: 1.0 green: 1.0 blue: 1.0 }
+
+# Predict depth with VGGT-Omega and supervise training on it, when the
+# workspace's records hold no depths of their own. Off by default: it costs another pass
+# over the images and needs the depth model served alongside the others.
+run_depth: true
+# Weight of the depth term in the loss. 0.003 scored best in the depth weight
+# sweeps; from 0.01 up it costs PSNR (wiki: Benchmark - Depth Weight Sweep).
+depth_lambda_begin: 0.003
+# Voxel edge of the merged depth cloud, as a fraction of the scene scale.
+depth_voxel_factor: 0.001
+# Depth confidence floor for both the merged cloud and the depth term.
+depth_min_confidence: 0.9

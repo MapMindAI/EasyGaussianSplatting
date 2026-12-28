@@ -11,7 +11,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from mapping.onnx_session import onnx_session
+from common.onnx_session import onnx_session
 
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "vggt_omega_416.onnx"
 # VGGT confidence starts at 1 and runs to tens; sky and far background sit
@@ -48,10 +48,7 @@ class VggtOmegaDepthEstimator:
     def __init__(self, model_path=DEFAULT_MODEL_PATH):
         import onnxruntime
 
-        options = onnxruntime.SessionOptions()
-        # The export's unused initializers otherwise log a warning each.
-        options.log_severity_level = 3
-        self._session = onnx_session(model_path, options)
+        self._session = onnx_session(model_path)
         if self._session.get_providers()[0] == "CUDAExecutionProvider":
             device_id = self._session.get_provider_options()["CUDAExecutionProvider"]["device_id"]
             arena = f"gpu:{device_id}"

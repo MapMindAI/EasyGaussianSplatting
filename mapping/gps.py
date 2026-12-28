@@ -22,7 +22,10 @@ import numpy as np
 import pycolmap
 from pycolmap import logging
 
-from .panorama_database import image_name, parse_image_name
+from common.proto import record_pb2
+from common.record.recorder import RecordReader, index_path
+
+from .panorama_database import parse_image_name
 
 # Horizontal fixes are good to a few metres; the altitude on the same track
 # wanders over ten.
@@ -225,73 +228,37 @@ def interpolate(times, columns, seconds):
     return np.array([np.interp(seconds, times, column) for column in columns.T])
 
 
-def write_image_fixes(image_directory, faces, video, fixes):
-    """Tags every face of each sampled frame in `video` with its GPS EXIF.
-
-    Returns the fixes written, timed from the start of the video.
-    """
+def sampled_fixes(video, fixes):
+    """`fixes` interpolated at each sampled frame of `video`, by frame index and
+    timed from the start of the video; frames far from the track are left out."""
     times = np.array([fix.seconds for fix in fixes])
     columns = np.array([(fix.latitude, fix.longitude, fix.altitude) for fix in fixes])
-    written = []
-    arguments = []
+    frame_fixes = {}
     for frame_index in range(video.start_frame_index, video.stop_frame_index):
         seconds = (frame_index - video.start_frame_index) * video.seconds_per_frame
         values = interpolate(times, columns, seconds)
-        if values is None:
-            continue
-        fix = GpsFix(seconds, *map(float, values))
-        written.append(fix)
-        arguments += [
-            f"-GPSLatitude={abs(fix.latitude)}",
-            f"-GPSLatitudeRef={'N' if fix.latitude >= 0 else 'S'}",
-            f"-GPSLongitude={abs(fix.longitude)}",
-            f"-GPSLongitudeRef={'E' if fix.longitude >= 0 else 'W'}",
-            f"-GPSAltitude={abs(fix.altitude)}",
-            f"-GPSAltitudeRef={0 if fix.altitude >= 0 else 1}",
-            *(str(image_directory / image_name(face, frame_index)) for face in faces),
-            "-execute",
-        ]
-    if arguments:
-        # One exiftool process for the whole video rather than one per frame.
-        subprocess.run(
-            ["exiftool", "-@", "-", "-common_args", "-overwrite_original", "-n"],
-            input="\n".join(arguments) + "\n", capture_output=True, text=True, check=True,
-        )
-    return written
+        if values is not None:
+            frame_fixes[frame_index] = GpsFix(seconds, *map(float, values))
+    return frame_fixes
 
 
-def read_image_fixes(image_directory, start_frame_index, stop_frame_index,
-                     seconds_per_frame):
-    """GPS fixes from sampled reference-face JPEGs in one video range."""
-    if not image_directory.is_dir():
-        return []
-    output = _exiftool(
-        "-json", "-n", "-ext", "jpg",
-        "-GPSLatitude", "-GPSLatitudeRef", "-GPSLongitude", "-GPSLongitudeRef",
-        "-GPSAltitude", "-GPSAltitudeRef", str(image_directory),
-    )
-    fixes = []
-    for image in json.loads(output):
-        try:
-            frame_index = int(Path(image["SourceFile"]).stem)
-            latitude = float(image["GPSLatitude"])
-            longitude = float(image["GPSLongitude"])
-            altitude = float(image["GPSAltitude"])
-        except (KeyError, ValueError):
-            continue
-        if not start_frame_index <= frame_index < stop_frame_index:
-            continue
-        if image.get("GPSLatitudeRef") == "S":
-            latitude = -abs(latitude)
-        if image.get("GPSLongitudeRef") == "W":
-            longitude = -abs(longitude)
-        if image.get("GPSAltitudeRef") == 1:
-            altitude = -abs(altitude)
-        fixes.append(GpsFix(
-            (frame_index - start_frame_index) * seconds_per_frame,
-            latitude, longitude, altitude,
-        ))
-    return sorted(fixes, key=lambda fix: fix.seconds)
+def read_record_fixes(record_path, start_frame_index, stop_frame_index, seconds_per_frame):
+    """GPS fixes by frame index from one face's image record, in one video range."""
+    if not index_path(record_path).exists():
+        return {}
+    fixes = {}
+    with RecordReader(record_path, record_pb2.Image) as record:
+        for name in record.names():
+            _, frame_index = parse_image_name(name)
+            if not start_frame_index <= frame_index < stop_frame_index:
+                continue
+            image = record.read(name)
+            if image.HasField("gps"):
+                fixes[frame_index] = GpsFix(
+                    (frame_index - start_frame_index) * seconds_per_frame,
+                    image.gps.latitude, image.gps.longitude, image.gps.altitude,
+                )
+    return fixes
 
 
 class GpsTrack:
@@ -353,12 +320,13 @@ def position_of(track, image_name, seconds_per_frame):
 
 
 def write_pose_priors(database_path, track, seconds_per_frame):
-    """Writes one UTM position prior per image, keeping any already there.
+    """Writes one UTM position prior per image into a database without any.
 
     Every face of a panorama is rendered about the same optical centre, so all
     of them take the frame's position.
 
-    These priors are recorded, not solved with: `pycolmap.global_mapping` reads
+    Matching reads these priors to limit how far apart retrieval pairs are, but
+    the map is not solved with them: `pycolmap.global_mapping` reads
     pose priors only for their gravity, and the position-prior bundle adjuster
     belongs to the incremental mapper. Georeferencing is `align_to_track`,
     which fits the solved map afterwards.
@@ -370,9 +338,6 @@ def write_pose_priors(database_path, track, seconds_per_frame):
     ]))
     written = 0
     with pycolmap.Database.open(database_path) as database:
-        if database.num_pose_priors():
-            logging.info(f"{database_path} already holds pose priors, keeping them")
-            return 0
         # Otherwise sqlite commits each of the several thousand rows on its own.
         with pycolmap.DatabaseTransaction(database):
             for image in database.read_all_images():

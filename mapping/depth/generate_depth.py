@@ -13,16 +13,19 @@ skipped rather than written at a guessed scale, and are not retried by a
 rerun. A frame in several groups keeps the prediction that best matches its own
 sparse depths.
 
-Every image in the model ends up with a file: one no group predicted -- an
-up/down face, a frame in no covisible group, or one whose group failed -- gets
-an empty one. Existing files are kept, so an interrupted run resumes by
-predicting only the groups that still have an image without one.
+The images come from the workspace's image records, and every image in the
+model ends up with a Depth message in its depth records, records/depths/
+(mapping/image_records.py): one no group predicted -- an up/down face, a frame
+in no covisible group, or one whose group failed -- gets an empty one.
+Existing messages are kept, so an interrupted run resumes by predicting only
+the groups that still have an image without one. Once all are written, each is
+fused with its covisible neighbours' (see mapping/depth/cross_view_fusion.py).
 
-The output is one "<image_name>.npz" per image under --depth-dir: the model's
-full depth and confidence at its own resolution, scaled into the frame of the
-input model (see mapping/depth/depth_maps.py). Only depth discontinuities are
-removed here; the point cloud merge and training filter on confidence, masks,
-depth range, and colour edges when they load it.
+Each message holds the model's full depth and confidence at its own
+resolution, scaled into the frame of the input model (see
+mapping/depth/depth_maps.py). Only depth discontinuities are removed here; the
+point cloud merge and training filter on confidence, masks, and depth range
+when they load it.
 
 Run as a script, it predicts with DA3 on Triton, reached at --triton-url or
 $TRITON_URL; mapping/vggt_omega/generate_depth.py runs VGGT-Omega instead.
@@ -37,26 +40,41 @@ from typing import NamedTuple
 import cv2
 import numpy as np
 
-from mapping.depth.covisibility_groups import Frame, centre_and_rotation, select_groups
+from mapping.depth.covisibility_groups import (
+    Frame,
+    centre_and_rotation,
+    rotation_angle_degrees,
+    select_groups,
+)
+from mapping.depth.cross_view_fusion import SUMMARY_NAME, fuse_depths
+from common.record.face_records import FaceRecordWriter
 from mapping.depth.depth_maps import (
     DepthFilter,
     DepthMap,
-    depth_path,
-    save_depth_map,
-    save_empty_depth_map,
+    depth_message,
     supervised_depth,
     training_masks,
     upsample,
     without_depth_discontinuities,
 )
 from mapping.depth.scale_alignment import align_sparse_depth, median_relative_error, pose_depth_scale
-from mapping.file_listing import files_under
+from mapping.image_records import (
+    DEPTHS,
+    RECORDS_DIRECTORY,
+    decode,
+    depth_records,
+    image_records,
+    segmentation_records,
+)
 from mapping.triton.endpoint import add_endpoint_argument, resolve_endpoint
 
 # Views per DA3 request. The served model's input shape is fixed, so this has
 # to match the deployed model (see third_party/EasyTensorRT).
 GROUP_SIZE = 5
 SKIPPED_DEPTH_FACES = {"up", "down"}
+# A step this many times the face's median, or a larger turn, starts a new video.
+SEQUENCE_BREAK_STEP_RATIO = 10.0
+SEQUENCE_BREAK_DEGREES = 45.0
 # Why a group produced nothing.
 UNREADABLE, UNSCALED = "unreadable", "unscaled"
 
@@ -130,11 +148,14 @@ def observed_depths(reconstruction):
     return points, observations
 
 
+def depth_frame_names(names):
+    """`names` sorted, without up/down faces."""
+    return sorted(name for name in names if Path(name).parts[0] not in SKIPPED_DEPTH_FACES)
+
+
 def depth_groups(points, observations, group_size, minimum_group_size):
     """(groups of image names, names no group could hold), skipping up/down faces."""
-    names = sorted(
-        name for name in observations if Path(name).parts[0] not in SKIPPED_DEPTH_FACES
-    )
+    names = depth_frame_names(observations)
     frames = []
     for name in names:
         observation = observations[name]
@@ -148,6 +169,44 @@ def depth_groups(points, observations, group_size, minimum_group_size):
     )
 
 
+def face_sequences(observations):
+    """Each face's frames in order, split where the camera jumps between videos."""
+    frames_by_face = {}
+    for name in depth_frame_names(observations):
+        frames_by_face.setdefault(Path(name).parts[0], []).append(name)
+    sequences = []
+    for frames in frames_by_face.values():
+        centres, rotations = zip(*(
+            centre_and_rotation(observations[name].camera_from_world) for name in frames
+        ))
+        steps = np.linalg.norm(np.diff(centres, axis=0), axis=1)
+        limit = SEQUENCE_BREAK_STEP_RATIO * max(np.median(steps) if len(steps) else 0.0, 1e-6)
+        sequence = [frames[0]]
+        for name, step, first, second in zip(frames[1:], steps, rotations, rotations[1:]):
+            if step > limit or rotation_angle_degrees(first.T @ second) > SEQUENCE_BREAK_DEGREES:
+                sequences.append(sequence)
+                sequence = []
+            sequence.append(name)
+        sequences.append(sequence)
+    return sequences
+
+
+def sequential_groups(observations, group_size, minimum_group_size):
+    """As depth_groups, but runs of `group_size` frames of each face_sequences
+    run, the last filled out with the frames before it."""
+    groups, ungrouped = [], []
+    for frames in face_sequences(observations):
+        if len(frames) < minimum_group_size:
+            ungrouped.extend(frames)
+            continue
+        last_start = max(0, len(frames) - group_size)
+        groups.extend(
+            frames[min(start, last_start):][:group_size]
+            for start in range(0, len(frames), group_size)
+        )
+    return groups, ungrouped
+
+
 def pending_groups(groups, done):
     """The groups with at least one image not in `done`."""
     return [group for group in groups if not set(group) <= done]
@@ -155,8 +214,7 @@ def pending_groups(groups, done):
 
 def parse_depth_arguments(parser):
     """`parser`'s arguments, plus those every depth stage shares."""
-    parser.add_argument("model_dir", type=Path, help="holds images/ and sparse/")
-    parser.add_argument("depth_dir", type=Path)
+    parser.add_argument("model_dir", type=Path, help="holds records/ and sparse/")
     # The filter only shapes the debug overlays here; readers apply their own.
     defaults = DepthFilter()
     parser.add_argument(
@@ -172,7 +230,7 @@ def parse_depth_arguments(parser):
         help="maximum depth to keep, in the depth model's units before scaling",
     )
     parser.add_argument(
-        "--mask-dir", type=Path, default=None, help="skip pixels these masks block"
+        "--masks", action="store_true", help="skip pixels the segmentation records block"
     )
     parser.add_argument(
         "--debug-dir",
@@ -195,28 +253,33 @@ def depth_filter(args):
     return DepthFilter(args.min_confidence, args.min_depth, args.max_depth)
 
 
-def generate_depths(args, make_estimator, group_size, minimum_group_size):
+def generate_depths(args, make_estimator, group_size, minimum_group_size, sequential=False):
     """Write depth maps for `args.model_dir` with `make_estimator()`'s model,
-    over groups of `minimum_group_size` to `group_size` images.
+    over groups of `minimum_group_size` to `group_size` images, then fuse them
+    with their neighbours'. Returns whether they were fused this run.
+    `sequential` groups consecutive frames of each face of each video instead
+    of covisible ones.
 
     The estimator's run(images_bgr) returns per-image `depth_list` and
-    `depth_conf_list` maps and its predicted `camera_from_world_list`. Returns
-    how many images it predicted, not counting the empty files.
+    `depth_conf_list` maps and its predicted `camera_from_world_list`.
     """
     # Deferred so the helpers above stay testable without pycolmap or tqdm installed.
     import pycolmap
     from tqdm import tqdm
 
     started = time.monotonic()
-    images_dir = args.model_dir / "images"
+    records_dir = args.model_dir / RECORDS_DIRECTORY
+    depth_dir = records_dir / DEPTHS
     reconstruction = pycolmap.Reconstruction(args.model_dir / "sparse" / "0")
     names = [image.name for image in reconstruction.images.values()]
-    written = set() if args.overwrite else set(files_under(args.depth_dir))
-    done = {name for name in names if depth_path(args.depth_dir, name) in written}
+    done = set()
+    if not args.overwrite:
+        with depth_records(records_dir) as written:
+            done = {name for name in names if name in written}
     if len(done) == len(names):
-        print(f"Depths already exist in {args.depth_dir} for all {len(done)} images; "
+        print(f"Depths already exist in {depth_dir} for all {len(done)} images; "
               "pass --overwrite to regenerate")
-        return 0
+        return fuse_depths(args.model_dir, depth_filter(args), args.masks)
     points, observations = observed_depths(reconstruction)
     print(
         f"Loaded {args.model_dir / 'sparse' / '0'}: {len(observations)} images, "
@@ -224,7 +287,10 @@ def generate_depths(args, make_estimator, group_size, minimum_group_size):
     )
 
     stage_started = time.monotonic()
-    groups, ungrouped = depth_groups(points, observations, group_size, minimum_group_size)
+    if sequential:
+        groups, ungrouped = sequential_groups(observations, group_size, minimum_group_size)
+    else:
+        groups, ungrouped = depth_groups(points, observations, group_size, minimum_group_size)
     sizes = [len(group) for group in groups] or [0]
     print(
         f"Grouped {len({name for group in groups for name in group})} images "
@@ -241,6 +307,8 @@ def generate_depths(args, make_estimator, group_size, minimum_group_size):
     groups = pending
 
     if groups:
+        # New depths are not fused yet.
+        (depth_dir / SUMMARY_NAME).unlink(missing_ok=True)
         stage_started = time.monotonic()
         estimator = make_estimator()
         print(f"Loaded the depth model ({time.monotonic() - stage_started:.1f} s)", flush=True)
@@ -249,7 +317,7 @@ def generate_depths(args, make_estimator, group_size, minimum_group_size):
         """One group's depth maps and sparse error per image, or (None, why)."""
         images = []
         for name in group:
-            image = cv2.imread(str(images_dir / name))
+            image = decode(source_images.read(name))
             if image is None:
                 tqdm.write(f"Skipping a group with unreadable image {name}")
                 return None, UNREADABLE
@@ -291,25 +359,30 @@ def generate_depths(args, make_estimator, group_size, minimum_group_size):
             if name in best_error and error >= best_error[name]:
                 continue
             best_error[name] = error
-            save_depth_map(depth_path(args.depth_dir, name), *depth_map)
+            writer.write(name, depth_message(depth_map))
             if image is not None:
-                grayscale = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-                depth = supervised_depth(depth_map, grayscale, training_mask(name), overlay_filter)
+                depth = supervised_depth(depth_map, training_mask(name), overlay_filter)
                 overlay_path = depth_debug_path(args.debug_dir, name)
                 overlay_path.parent.mkdir(parents=True, exist_ok=True)
                 full_depth = upsample(depth, image.shape[1], image.shape[0])
                 cv2.imwrite(str(overlay_path), depth_overlay(image, full_depth))
 
     overlay_filter = depth_filter(args)
-    training_mask = training_masks(args.mask_dir if args.debug_dir is not None else None)
-    # Groups share frames, so the writes stay on this thread: two workers
-    # saving the same image's file would race.
+    source_images = image_records(records_dir)
+    training_mask = training_masks(
+        segmentation_records(records_dir) if args.masks and args.debug_dir is not None else None
+    )
     stage_started = time.monotonic()
-    # A resumed run keeps every file already written, whatever its error.
+    # A resumed run keeps every depth already written, whatever its error.
     best_error = dict.fromkeys(done, -np.inf)
     skipped = {UNREADABLE: 0, UNSCALED: 0}
     group_scaled_by_cameras = []
-    with ThreadPoolExecutor(max_workers=args.num_threads) as pool:
+    # Groups share frames, and each face's record takes one writer, so the
+    # writes stay on this thread.
+    with (
+        FaceRecordWriter(depth_dir, resume=not args.overwrite) as writer,
+        ThreadPoolExecutor(max_workers=args.num_threads) as pool,
+    ):
         progress = tqdm(
             pool.map(estimate, groups), total=len(groups), desc="Depth", unit="group",
             dynamic_ncols=True,
@@ -323,15 +396,16 @@ def generate_depths(args, make_estimator, group_size, minimum_group_size):
                 images=len(best_error), unscaled=skipped[UNSCALED],
                 unreadable=skipped[UNREADABLE], refresh=False,
             )
+        without_depth = sorted(set(observations) - set(best_error))
+        for name in without_depth:
+            writer.write(name, depth_message(None))
+    source_images.close()
 
     predicted = len(best_error) - len(done)
-    without_depth = sorted(set(observations) - set(best_error))
-    for name in without_depth:
-        save_empty_depth_map(depth_path(args.depth_dir, name))
 
     errors = [error for error in best_error.values() if np.isfinite(error)]
     print(
-        f"Depths written to {args.depth_dir} ({predicted} images from "
+        f"Depths written to {depth_dir} ({predicted} images from "
         f"{len(groups)} groups in {time.monotonic() - stage_started:.1f} s, "
         f"{len(without_depth)} left empty; "
         f"{sum(group_scaled_by_cameras)} groups scaled with camera baselines; "
@@ -342,7 +416,7 @@ def generate_depths(args, make_estimator, group_size, minimum_group_size):
     )
     if args.debug_dir is not None:
         print(f"Depth overlays written to {args.debug_dir}")
-    return predicted
+    return fuse_depths(args.model_dir, depth_filter(args), args.masks)
 
 
 def main():

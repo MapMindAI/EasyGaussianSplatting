@@ -1,0 +1,37 @@
+# Determined by the benchmark running in
+# https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Research---World-Labs-Atlas-Splat-Analysis
+# to mimic the performance of Atlas reconstruction for relative small scenes
+
+iterations: 30000
+refine_stop_iter: 20000
+
+test_every: 64
+data_factor: 1
+
+sh_degree: 0
+packed: true
+
+strategy: STRATEGY_MCMC
+cap_max: 2000000
+
+means_lr: 0.00016
+scales_lr: 0.005
+opacities_lr: 0.005
+quats_lr: 0.001
+
+# Generate masks before training when none are supplied.
+# Mask R-CNN masks people; U²-Net (models/skyseg.onnx) masks sky.
+mask_people: true
+mask_sky: false
+
+# Predict depth with VGGT-Omega and supervise training on it, when the
+# workspace's records hold no depths of their own. Off by default: it costs another pass
+# over the images and needs the depth model served alongside the others.
+run_depth: true
+# Weight of the depth term in the loss. 0.003 scored best in the depth weight
+# sweeps; from 0.01 up it costs PSNR (wiki: Benchmark - Depth Weight Sweep).
+depth_lambda_begin: 0.003
+# Voxel edge of the merged depth cloud, as a fraction of the scene scale.
+depth_voxel_factor: 0.001
+# Depth confidence floor for both the merged cloud and the depth term.
+depth_min_confidence: 0.9

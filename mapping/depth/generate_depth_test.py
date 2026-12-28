@@ -5,7 +5,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mapping.depth.depth_maps import depth_path, load_depth_map, save_depth_map
+from mapping.depth.cross_view_fusion import SUMMARY_NAME
+from common.record.face_records import FaceRecordWriter
+from mapping.depth.depth_maps import DepthMap, depth_map_from_message, depth_message
 from mapping.depth.generate_depth import (
     Observations,
     depth_debug_path,
@@ -14,6 +16,7 @@ from mapping.depth.generate_depth import (
     observed_depths,
     pending_groups,
     sample_at,
+    sequential_groups,
 )
 
 
@@ -94,6 +97,31 @@ def test_depth_groups_link_cameras_viewing_the_same_points_and_skip_up_and_down(
     assert set(grouped) == {f"front/{index:06d}.jpg" for index in range(4)}
     assert all(len(group) <= 3 for group in groups)
     assert ungrouped == ["back/000000.jpg"]
+
+
+def test_sequential_groups_split_videos_fill_each_last_run_and_skip_up_and_down():
+    turned = np.column_stack([[[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]], np.zeros(3)])
+    cameras = {
+        # Frames 7-9 are a second video, 100 units on.
+        **{f"front/{index:06d}.jpg": camera_at(index + 93.0 * (index >= 7)) for index in range(10)},
+        # left/000002 turns 90 degrees.
+        "left/000000.jpg": camera_at(0.0), "left/000001.jpg": camera_at(1.0),
+        "left/000002.jpg": turned,
+        "back/000000.jpg": camera_at(0.0),
+        "up/000000.jpg": camera_at(0.0), "up/000001.jpg": camera_at(1.0),
+    }
+    observations = {
+        name: Observations(camera, np.zeros((0, 2)), np.zeros(0), np.zeros(0, np.int64))
+        for name, camera in cameras.items()
+    }
+
+    groups, ungrouped = sequential_groups(observations, 3, 2)
+
+    assert groups == [
+        [f"front/{index:06d}.jpg" for index in indices]
+        for indices in ((0, 1, 2), (3, 4, 5), (4, 5, 6), (7, 8, 9))
+    ] + [["left/000000.jpg", "left/000001.jpg"]]
+    assert ungrouped == ["back/000000.jpg", "left/000002.jpg"]
 
 
 # --- sampling --------------------------------------------------------------
@@ -194,11 +222,13 @@ def test_generate_depths_resumes_missing_groups_and_leaves_skipped_images_empty(
 
     from mapping.depth import generate_depth
 
+    from mapping.image_records import depth_records, image_message
+
     names = ["front/a.jpg", "front/b.jpg", "front/c.jpg", "up/d.jpg"]
-    (tmp_path / "images" / "front").mkdir(parents=True)
-    (tmp_path / "images" / "up").mkdir()
-    for name in names:
-        cv2.imwrite(str(tmp_path / "images" / name), np.full((4, 4, 3), 128, np.uint8))
+    jpeg = cv2.imencode(".jpg", np.full((4, 4, 3), 128, np.uint8))[1].tobytes()
+    with FaceRecordWriter(tmp_path / "records" / "images") as writer:
+        for name in names:
+            writer.write(name, image_message(jpeg, 2.0, None))
     observation = Observations(np.eye(3, 4), np.zeros((1, 2)), np.ones(1), np.zeros(1, np.int64))
     reconstruction = SimpleNamespace(images={
         index: SimpleNamespace(name=name) for index, name in enumerate(names)
@@ -221,6 +251,15 @@ def test_generate_depths_resumes_missing_groups_and_leaves_skipped_images_empty(
     monkeypatch.setattr(generate_depth, "align_sparse_depth", lambda *arguments: 1.0)
     runs = []
 
+    def fuse_depths(model_dir, depth_filter, masks):
+        summary = depth_dir / SUMMARY_NAME
+        if summary.exists():
+            return False
+        summary.write_text("{}")
+        return True
+
+    monkeypatch.setattr(generate_depth, "fuse_depths", fuse_depths)
+
     class Estimator:
         def run(self, images):
             runs.append(len(images))
@@ -230,23 +269,29 @@ def test_generate_depths_resumes_missing_groups_and_leaves_skipped_images_empty(
                 "camera_from_world_list": [np.eye(3, 4)] * len(images),
             }
 
-    depth_dir = tmp_path / "depths"
+    depth_dir = tmp_path / "records" / "depths"
     args = SimpleNamespace(
-        model_dir=tmp_path, depth_dir=depth_dir, overwrite=False, mask_dir=None, debug_dir=None,
+        model_dir=tmp_path, overwrite=False, masks=False, debug_dir=None,
         num_threads=1, min_confidence=0.5, min_depth=0.1, max_depth=5.0,
     )
-    # An interrupted run already wrote "a".
-    save_depth_map(depth_path(depth_dir, "front/a.jpg"), np.full((4, 4), 7.0), np.ones((4, 4)), 2.0)
+    # An interrupted run already wrote "a", and fused it.
+    with FaceRecordWriter(depth_dir, resume=True) as writer:
+        writer.write("front/a.jpg", depth_message(DepthMap(np.full((4, 4), 7.0), np.ones((4, 4)), 2.0)))
+    (depth_dir / SUMMARY_NAME).write_text("{}")
 
-    assert generate_depth.generate_depths(args, Estimator, 2, 2) == 1
+    assert generate_depth.generate_depths(args, Estimator, 2, 2)  # New depths, fused again.
 
     assert runs == [2]
-    assert load_depth_map(depth_path(depth_dir, "front/a.jpg")).scale == 2.0
-    written = load_depth_map(depth_path(depth_dir, "front/b.jpg"))
-    np.testing.assert_array_equal(written.depth, np.ones((4, 4)))
-    np.testing.assert_array_equal(written.confidence, np.ones((4, 4)))
-    assert load_depth_map(depth_path(depth_dir, "front/c.jpg")) is None
-    assert load_depth_map(depth_path(depth_dir, "up/d.jpg")) is None
+    with depth_records(tmp_path / "records") as depths:
+        def depth(name):
+            return depth_map_from_message(depths.read(name))
 
-    assert generate_depth.generate_depths(args, Estimator, 2, 2) == 0
+        assert sorted(depths.names()) == sorted(names)
+        assert depth("front/a.jpg").scale == 2.0
+        np.testing.assert_array_equal(depth("front/b.jpg").depth, np.ones((4, 4)))
+        np.testing.assert_array_equal(depth("front/b.jpg").confidence, np.ones((4, 4)))
+        assert depth("front/c.jpg") is None
+        assert depth("up/d.jpg") is None
+
+    assert not generate_depth.generate_depths(args, Estimator, 2, 2)
     assert runs == [2]

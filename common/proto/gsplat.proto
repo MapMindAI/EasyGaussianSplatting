@@ -1,0 +1,156 @@
+syntax = "proto3";
+
+package gsplat;
+
+message JobParameters {
+  // Number of optimization steps and evaluation/save schedule.
+  int32 iterations = 1;
+  // COLMAP image downsample factor used by the trainer.
+  int32 data_factor = 2;
+  // Weight of the mean-opacity penalty (gsplat opacity_reg). It sinks unused
+  // Gaussians below min_opacity for MCMC to relocate, but lowers every
+  // Gaussian's opacity alike.
+  float opacity_reg_weight = 3;
+  // Image-plane gradient threshold for Gaussian splitting or duplication.
+  float grow_grad2d = 4;
+  // Minimum opacity below which a Gaussian is pruned. It also sets the reset
+  // floor to prune_opa * 2, so lowering it can collapse a model when opacity
+  // regularization keeps Gaussians below the pruning threshold.
+  float prune_opa = 5;
+  // Use absolute instead of averaged image-plane gradients, following AbsGS.
+  bool absgrad = 6;
+  // 3D scale below which densification duplicates a Gaussian.
+  float grow_scale3d = 7;
+  // Maximum 3D scale; larger Gaussians are pruned.
+  float prune_scale3d = 8;
+  // Maximum image-plane scale before a Gaussian is pruned.
+  float prune_scale2d = 9;
+  // First iteration at which densification runs.
+  int32 refine_start_iter = 10;
+  // Last iteration at which densification runs.
+  int32 refine_stop_iter = 11;
+  // Number of iterations between densification passes.
+  int32 refine_every = 12;
+  // Number of iterations between opacity resets.
+  int32 reset_every = 13;
+  // Densification strategy. DEFAULT relies on gradient-based split, clone, and
+  // prune rules; MCMC maintains its population by teleporting, adding, and
+  // perturbing Gaussians. DEFAULT has no upper bound; MCMC holds cap_max.
+  Strategy strategy = 14;
+  // MCMC only: the Gaussian count to converge to. Ignored by DEFAULT.
+  int32 cap_max = 15;
+  // Spherical-harmonic degree for view-dependent colour. Lower it to spend the
+  // memory on more Gaussians instead.
+  int32 sh_degree = 16;
+  // Weight of the SSIM term in the loss; the rest is L1. 0.5 beat gsplat's
+  // 0.2 on every measured metric at no cost.
+  float ssim_lambda = 17;
+  // Packed rasterization: less GPU memory, slightly slower.
+  bool packed = 18;
+  // Optimize camera poses alongside the model.
+  bool pose_opt = 19;
+  // Mask people with Mask R-CNN before training when the workspace has no masks/.
+  // Training and the depth cloud read masks/ only when this or mask_sky is set.
+  bool mask_people = 20;
+  // Mask sky with U²-Net before training when the workspace has no masks/.
+  bool mask_sky = 21;
+  // Colour the splats are composited over, so a region no Gaussian covers --
+  // the masked sky above all -- renders as this instead of black. Left unset,
+  // gsplat renders onto black as it does without it.
+  Color background_color = 22;
+  // Predict depth for the training images with VGGT-Omega, when the workspace
+  // holds no depths/ directory of its own, and seed the Gaussians from the
+  // merged depth cloud.
+  bool run_depth = 23;
+  // Weight of the depth term in the loss; 0 leaves the term off. The gsplat
+  // default is tuned for sparse SfM depths, so lower it if denser generated
+  // depths dominate the photometric terms. Only read when run_depth is set.
+  float depth_lambda_begin = 24;
+  // When positive, depth_lambda_begin decreases linearly to this at refine_stop_iter
+  // and holds; 0 keeps depth_lambda_begin constant. HY-World uses 0.2 to 0.01.
+  float depth_lambda_final = 42;
+  // Voxel edge of the merged depth cloud the Gaussians start from, as a
+  // fraction of the scene scale (the largest camera distance from the cameras'
+  // mean). Only read when run_depth is set.
+  float depth_voxel_factor = 36;
+  // Depth confidence floor for both the merged depth cloud and the depth term.
+  // VGGT-Omega's confidence, divided by 5, starts at 0.2; sky and far
+  // background sit below 0.5. Only read when run_depth is set.
+  float depth_min_confidence = 37;
+  // Learning rate for Gaussian positions.
+  float means_lr = 25;
+  // Learning rate for Gaussian scale factors.
+  float scales_lr = 26;
+  // Learning rate for Gaussian opacities.
+  float opacities_lr = 27;
+  // Learning rate for Gaussian orientations.
+  float quats_lr = 28;
+  // Learning rate for the degree-zero spherical-harmonic coefficients.
+  float sh0_lr = 29;
+  // Learning rate for higher-degree spherical-harmonic coefficients.
+  float shN_lr = 30;
+  // Learning rate for camera-pose optimization. Only read when pose_opt is set.
+  float pose_opt_lr = 31;
+  // Hold out every test_every-th image for the final evaluation.
+  int32 test_every = 32;
+  // MCMC only: opacity at or below which a Gaussian is relocated.
+  float min_opacity = 33;
+  // Weight of the mean-scale penalty (gsplat scale_reg). It pushes the largest
+  // Gaussians hardest; smaller Gaussians overall need a larger cap_max.
+  float scale_reg_weight = 34;
+  // Drop both regularization terms from refine_stop_iter on. With MCMC nothing
+  // relocates after that, so the opacity term only dims every Gaussian.
+  bool stop_regularization_after_refinement = 35;
+  // DEFAULT only: learn a keep/drop mask per Gaussian and prune those it
+  // drops, following MaskGaussian (arXiv 2412.20522). Ignored by MCMC, which
+  // holds cap_max instead.
+  bool mask_gaussians = 38;
+  // Weight of the squared mean mask in the loss: higher prunes more. Only
+  // read with mask_gaussians.
+  float mask_lambda = 39;
+  // PhysGaussian's anisotropy penalty on largest / smallest scale past
+  // max_scale_ratio; 0 is off (see doc/local_gsplat_training.md).
+  float anisotropy_reg_weight = 40;
+  float max_scale_ratio = 41;
+  reserved 43;
+  // MCMC only: first iteration at which significance pruning runs.
+  int32 mcmc_prune_start_iter = 48;
+  // Last iteration at which significance pruning may run, inclusive.
+  int32 mcmc_prune_stop_iter = 49;
+  // Number of iterations between pruning passes; 0 disables pruning.
+  int32 mcmc_prune_every = 50;
+  // Fraction of the current population retained at each pruning step.
+  float mcmc_prune_keep_fraction = 44;
+  // Number of evenly sampled training views used for significance scoring.
+  int32 mcmc_prune_scoring_views = 45;
+  // Maximum scoring image dimension in pixels.
+  int32 mcmc_prune_resolution = 46;
+  // Leave cap_max unchanged after pruning so MCMC can regrow to it.
+  bool mcmc_prune_keep_cap_max = 47;
+  // MCMC only: at each refinement, split detailed Gaussians along their longest
+  // axis into part of the dead rows MCMC would relocate.
+  bool mcmc_detail_split_enabled = 51;
+  // Fraction of each refinement's dead Gaussians that splits take; MCMC relocates the rest.
+  float mcmc_detail_split_fraction = 52;
+  // Mean projected radius, in pixels, at or below which a Gaussian is never split.
+  float mcmc_detail_split_min_radius = 53;
+  // Projected radius, in pixels, above which the score stops growing; 0 leaves it uncapped.
+  float mcmc_detail_split_max_radius = 54;
+  // lambda in score = gradient * (min(radius, max_radius) - min_radius) * (1 + lambda * close_score).
+  float mcmc_detail_split_close_weight = 55;
+  // Each child's offset from the parent centre, in longest-axis scales; in (0, 1).
+  float mcmc_detail_split_offset = 56;
+
+  message Color {
+    // Channel intensities in [0, 1].
+    float red = 1;
+    float green = 2;
+    float blue = 3;
+  }
+}
+
+enum Strategy {
+  STRATEGY_UNSPECIFIED = 0;
+  STRATEGY_DEFAULT = 1;
+  STRATEGY_MCMC = 2;
+}

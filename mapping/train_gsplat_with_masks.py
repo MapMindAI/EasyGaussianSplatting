@@ -3,80 +3,186 @@
 
 gsplat's COLMAP dataset only carries one mask per camera (the undistortion
 ROI), so per-image masks are attached here instead: its __getitem__ is wrapped
-to load "<data_dir>/masks/<image_name>.png" alongside each image. Takes
-simple_trainer's own arguments, plus --job_parameters, and --block with
---coarse_checkpoint to train one block (doc/block_training.md).
+to load each image's mask from the segmentation records under
+"<data_dir>/records" (mapping/image_records.py), as the depths come from its
+depth records. Images listed in "<data_dir>/excluded_images.txt"
+(mapping/image_selection.py) are left out of both splits. Images come from the
+image records under --image_records (default "<data_dir>/records") when it
+holds any, else from "<data_dir>/images". Takes simple_trainer's own arguments, plus
+--job_parameters, --image_records, --skip_render_images, and --cache_images_gpu.
 """
 import concurrent.futures
+import functools
+import io
 import os
 import pathlib
-import pprint
 import runpy
 import sys
+import types
 
 # Running this file puts mapping/ on sys.path, where mapping/triton/ shadows the
 # triton package torch probes for on import.
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path[:] = [path for path in sys.path if os.path.abspath(path or ".") != SCRIPT_DIR]
 
-import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 import tqdm  # noqa: E402
 from PIL import Image  # noqa: E402
 
-GSPLAT_ROOT = pathlib.Path(os.environ.get("GSPLAT_DIR", pathlib.Path(__file__).resolve().parents[1] / "third_party" / "gsplat"))
-EXAMPLES_DIR = str(GSPLAT_ROOT / "examples")
 
+def cache_with_images(dataset_class, attribute, load):
+    """Under --cache_images, also keep `load(dataset, item)` of every item in
+    host memory, filled before the loader's workers fork so they share it."""
+    original_preload = dataset_class.preload_images
 
-def listed_files(dataset, folder):
-    """Paths, relative to it, of the files under `folder` in the dataset's data_dir.
+    def preload_images(self, *args, **kwargs):
+        original_preload(self, *args, **kwargs)
+        setattr(self, attribute, list(map_with_progress(
+            functools.partial(load, self), range(len(self)),
+            f"Caching {attribute.replace('_', ' ')}", num_threads=16)))
 
-    Listed once per dataset rather than checked per item: each check is a
-    round trip on a network mount, and training loads every item many times.
-    """
-    cache = dataset.__dict__.setdefault("_listed_files", {})
-    if folder not in cache:
-        root = pathlib.Path(dataset.parser.data_dir) / folder
-        cache[folder] = {path.relative_to(root).as_posix() for path in files_under(root)}
-    return cache[folder]
+    setattr(dataset_class, attribute, None)
+    dataset_class.preload_images = preload_images
 
 
 def attach_masks(dataset_class):
     original_getitem = dataset_class.__getitem__
 
+    def training_mask(self, item, height, width):
+        image_name = self.parser.image_names[self.indices[item]]
+        return load_training_mask(self.parser.segmentations, image_name, (width, height))
+
+    def packed_training_mask(self, item):
+        # Bit-packed: a bool per pixel would rival the image cache itself.
+        mask = training_mask(self, item, *self.images[item].shape[:2])
+        return None if mask is None else np.packbits(mask)
+
     def __getitem__(self, item):
         data = original_getitem(self, item)
-        image_name = self.parser.image_names[self.indices[item]]
-        if f"{image_name}.png" not in listed_files(self, "masks"):
-            return data
-        mask_path = os.path.join(self.parser.data_dir, "masks", f"{image_name}.png")
-
-        assert self.patch_size is None, "masks are not cropped along with patches"
         height, width = data["image"].shape[:2]
-        mask = Image.open(mask_path).resize((width, height), Image.NEAREST)
-        mask = torch.from_numpy(np.asarray(mask) > 127)
-        # An all-black mask leaves the losses averaging over no pixels at all,
-        # which trains on NaN from there on.
-        if mask.any():
-            data["mask"] = mask
+        if self.training_masks is None:
+            mask = training_mask(self, item, height, width)
+        elif self.training_masks[item] is None:
+            mask = None
+        else:
+            bits = np.unpackbits(self.training_masks[item], count=height * width)
+            mask = bits.reshape(height, width).view(bool)
+        if mask is not None:
+            assert self.patch_size is None, "masks are not cropped along with patches"
+            data["mask"] = torch.from_numpy(mask)
         return data
 
     dataset_class.__getitem__ = __getitem__
+    cache_with_images(dataset_class, "training_masks", packed_training_mask)
 
 
-def resize_image(source_path, resized_path, factor):
-    """Write one image downscaled by `factor` as PNG, as gsplat's Parser expects.
+def encoded_image(dataset, item):
+    """JPEG bytes of one item's image as a CPU uint8 tensor.
+
+    An undistorted JPEG at full size keeps its file's or record's bytes; any other image is decoded,
+    undistorted, and re-encoded.
+    """
+    import torchvision
+
+    index = dataset.indices[item]
+    parser = dataset.parser
+    path = parser.image_paths[index]
+    distorted = len(parser.params_dict[parser.camera_ids[index]]) > 0
+    if not distorted and parser.image_records is not None and parser.factor == 1:
+        jpeg = parser.image_records.read(parser.image_names[index]).jpeg
+        return torch.frombuffer(bytearray(jpeg), dtype=torch.uint8)
+    if not distorted and parser.image_records is None and path.lower().endswith((".jpg", ".jpeg")):
+        return torchvision.io.read_file(path)
+    image = torch.from_numpy(dataset._load_image(item))
+    return torchvision.io.encode_jpeg(image.permute(2, 0, 1).contiguous(), quality=95)
+
+
+def collate_without_images(batch):
+    for data in batch:
+        del data["image"]
+    return torch.utils.data.default_collate(batch)
+
+
+class DecodingLoader(torch.utils.data.DataLoader):
+    """A DataLoader that, over a dataset with `encoded_images`, decodes each
+    batch's images on the GPU instead of collating them in the workers."""
+
+    def __init__(self, dataset, *args, **kwargs):
+        self.decodes_images = getattr(dataset, "encoded_images", None) is not None
+        if self.decodes_images:
+            kwargs["collate_fn"] = collate_without_images
+        super().__init__(dataset, *args, **kwargs)
+
+    def __iter__(self):
+        batches = super().__iter__()
+        return (self.decode(data) for data in batches) if self.decodes_images else batches
+
+    def decode(self, data):
+        import torchvision
+
+        items = data["image_id"].tolist()
+        images = torchvision.io.decode_jpeg(
+            [self.dataset.encoded_images[item] for item in items],
+            mode=torchvision.io.ImageReadMode.RGB, device="cuda")
+        data["image"] = torch.stack(images).permute(0, 2, 3, 1)
+        if self.dataset.depth_maps_on_gpu is not None:
+            height, width = data["image"].shape[1:3]
+            points, depths = zip(*(self.dataset.depth_supervision_on_gpu(item, width, height)
+                                   for item in items))
+            data["points"], data["depths"] = torch.stack(points), torch.stack(depths)
+        return data
+
+
+def cache_encoded_images(dataset_class):
+    """Under --cache_images_gpu, keep every training image JPEG-encoded in host
+    memory and decode each batch with nvJPEG on the GPU.
+
+    `images` holds zero-stride placeholders, so the mask and depth wrappers
+    still read each image's size. Applied before them, so their caches see the
+    placeholders.
+    """
+    def preload_images(self, *args, **kwargs):
+        assert self.patch_size is None, "images are decoded whole, after the crop would apply"
+        self.encoded_images = []
+        cached_bytes = 0
+        with concurrent.futures.ThreadPoolExecutor(16) as pool, tqdm.tqdm(
+                total=len(self), desc="Caching encoded images", unit="image") as progress:
+            for data in pool.map(functools.partial(encoded_image, self), range(len(self))):
+                self.encoded_images.append(data)
+                cached_bytes += data.numel()
+                progress.update()
+                if len(self.encoded_images) % 200 == 0 or len(self.encoded_images) == len(self):
+                    free_bytes, _ = torch.cuda.mem_get_info()
+                    progress.set_postfix(cache=f"{cached_bytes / 2**30:.2f} GiB",
+                                         gpu_free=f"{free_bytes / 2**30:.1f} GiB")
+        sizes = (self.parser.imsize_dict[self.parser.camera_ids[index]] for index in self.indices)
+        self.images = [torch.zeros((), dtype=torch.uint8).expand(height, width, 3)
+                       for width, height in sizes]
+
+    dataset_class.encoded_images = None
+    dataset_class.depth_maps_on_gpu = None
+    dataset_class.preload_images = preload_images
+    # simple_trainer builds its trainloader here; any loader over an uncached dataset is unchanged.
+    torch.utils.data.DataLoader = DecodingLoader
+
+
+def downscaled(image, factor):
+    """`image` as RGB, downscaled by `factor`.
 
     `draft` lets libjpeg decode straight at 1/2, 1/4, or 1/8 scale, which is
     most of the cost of decoding full size and filtering down.
     """
+    size = (round(image.width / factor), round(image.height / factor))
+    image.draft("RGB", size)
+    image = image.convert("RGB")
+    return image if image.size == size else image.resize(size, Image.BICUBIC)
+
+
+def resize_image(source_path, resized_path, factor):
+    """Write one image downscaled by `factor` as PNG, as gsplat's Parser expects."""
     with Image.open(source_path) as image:
-        size = (round(image.width / factor), round(image.height / factor))
-        image.draft("RGB", size)
-        image = image.convert("RGB")
-        if image.size != size:
-            image = image.resize(size, Image.BICUBIC)
+        image = downscaled(image, factor)
         # Renamed into place, so an interrupted write never leaves a truncated
         # PNG that a resumed run would take as done.
         image.save(resized_path + ".partial", format="PNG", compress_level=1)
@@ -105,18 +211,76 @@ def resize_images(image_dir, resized_dir, factor):
             future.result()
 
 
-def downsample_images(parser_class):
-    """Write the images_<factor>/ folder gsplat's Parser requires but never creates.
+def with_imageio(module_globals, **replacements):
+    """Swap a module's `imageio` for a copy with some functions replaced."""
+    module_globals["imageio"] = types.SimpleNamespace(**{**vars(module_globals["imageio"]), **replacements})
 
-    Staged under another name because the Parser takes any images_<factor>/ as
-    complete; resize_images skips files already written, so an interrupted
-    resize resumes rather than training on part of the images.
+
+def read_images_as_rgb(colmap_module):
+    """Give gsplat's COLMAP loader every image as three channels.
+
+    It keeps `[..., :3]` of each image it reads, which crops a grayscale
+    image's width to 3 pixels instead of selecting channels.
+    """
+    with_imageio(vars(colmap_module), imread=functools.partial(colmap_module.imageio.imread, pilmode="RGB"))
+
+
+def read_image_records(colmap_module, data_dir, records, factor):
+    """Point gsplat's COLMAP loader at `records` in place of an image folder.
+
+    The Parser checks, lists, and resizes "<data_dir>/images*" folders, then
+    reads every image and its EXIF exposure by its path there; each such path is
+    answered with the record of the image name it ends in, the image downscaled
+    by `factor` as it is read.
+    """
+    module = vars(colmap_module)
+    names = records.names()
+    image_folder = os.path.join(data_dir, "images")
+    module["_get_rel_paths"] = lambda directory: names
+    module["_resize_image_folder"] = lambda image_dir, resized_dir, factor: resized_dir
+    module["os"] = types.SimpleNamespace(**{**vars(os), "path": types.SimpleNamespace(**{
+        **vars(os.path),
+        "exists": lambda path: path.startswith(image_folder) or os.path.exists(path),
+    })})
+
+    def jpeg(path):
+        # The path's first part under data_dir is the images* folder.
+        return records.read("/".join(pathlib.PurePath(os.path.relpath(path, data_dir)).parts[1:])).jpeg
+
+    def imread(path, **kwargs):
+        with Image.open(io.BytesIO(jpeg(path))) as image:
+            return np.array(downscaled(image, factor))
+
+    with_imageio(module, imread=imread)
+    exif_module = module["compute_exposure_from_exif"].__globals__
+    piexif = exif_module["piexif"]
+    exif_module["piexif"] = types.SimpleNamespace(**{**vars(piexif), "load": lambda path: piexif.load(jpeg(path))})
+
+
+def open_records(parser_class, colmap_module, records_path):
+    """Give the Parser the segmentation and depth records under
+    "<data_dir>/records", and read the images from the records at
+    `records_path`, else "<data_dir>/records", when it holds any; otherwise
+    write the images_<factor>/ folder gsplat's Parser requires but never creates.
+
+    That folder is staged under another name because the Parser takes any
+    images_<factor>/ as complete; resize_images skips files already written,
+    so an interrupted resize resumes rather than training on part of the images.
     """
     original_init = parser_class.__init__
+    parser_class.image_records = None
 
     def __init__(self, data_dir, factor=1, **kwargs):
+        workspace_records = os.path.join(data_dir, RECORDS_DIRECTORY)
+        self.segmentations = segmentation_records(workspace_records)
+        self.depths = depth_records(workspace_records)
+        records_directory = records_path or workspace_records
         resized_dir = os.path.join(data_dir, f"images_{factor}")
-        if factor > 1 and not os.path.isdir(resized_dir):
+        if os.path.isdir(os.path.join(records_directory, IMAGES)):
+            print(f"Reading the images from {records_directory}")
+            self.image_records = image_records(records_directory)
+            read_image_records(colmap_module, data_dir, self.image_records, factor)
+        elif factor > 1 and not os.path.isdir(resized_dir):
             staging_dir = resized_dir + "_partial"
             resize_images(os.path.join(data_dir, "images"), staging_dir, factor)
             os.replace(staging_dir, resized_dir)
@@ -132,30 +296,36 @@ def attach_depths(dataset_class, depth_filter):
     parser.point_indices -- a dict with no entry at all for a cube face SfM
     barely covered. That path is switched off and answered here with what
     generate_depth.py wrote, which is denser and covers the textureless surfaces
-    SfM never triangulated. The file holds the depth model's full output at its
+    SfM never triangulated. Each depth holds the depth model's full output at its
     own resolution in the COLMAP frame (mapping/depth/depth_maps.py); it is
-    filtered by `depth_filter`, the image's training mask, and colour edges, each
+    filtered by `depth_filter` and the image's training mask, each
     kept map pixel placed at its centre in the image as loaded, and put into
     the parser's normalized world. The scale comes off the parser rather than a module global so it
     survives a dataloader worker that re-imports instead of forking.
     """
     original_getitem = dataset_class.__getitem__
 
+    def filtered_depth(self, item, data):
+        image_name = self.parser.image_names[self.indices[item]]
+        if image_name not in self.parser.depths:
+            return None
+        depth_map = depth_map_from_message(self.parser.depths.read(image_name))
+        if depth_map is None:
+            return None
+        mask = data["mask"].numpy() if "mask" in data else None
+        # The records store float16, so this keeps every value exactly.
+        return supervised_depth(depth_map, mask, depth_filter).astype(np.float16)
+
     def __getitem__(self, item):
         self.load_depths = False
         data = original_getitem(self, item)
-        image_name = self.parser.image_names[self.indices[item]]
+        if self.depth_maps_on_gpu is not None:
+            return data
         assert self.patch_size is None, "depths are not cropped along with patches"
         height, width = data["image"].shape[:2]
-        rows = np.zeros((0, 3), dtype=np.float32)
-        file_name = f"{image_name}{DEPTH_SUFFIX}"
-        if file_name in listed_files(self, "depths"):
-            depth_map = load_depth_map(pathlib.Path(self.parser.data_dir, "depths", file_name))
-            if depth_map is not None:
-                grayscale = cv2.cvtColor(data["image"].numpy(), cv2.COLOR_RGB2GRAY)
-                mask = data["mask"].numpy() if "mask" in data else None
-                depth = supervised_depth(depth_map, grayscale, mask, depth_filter)
-                rows = depth_rows(depth, width, height)
+        depth = (self.filtered_depths[item] if self.filtered_depths is not None
+                 else filtered_depth(self, item, data))
+        rows = np.zeros((0, 3), dtype=np.float32) if depth is None else depth_rows(depth, width, height)
         points, depths = depth_supervision_in_normalized_frame(
             self.parser.transform, rows, width, height
         )
@@ -163,7 +333,37 @@ def attach_depths(dataset_class, depth_filter):
         data["depths"] = torch.from_numpy(depths).float()
         return data
 
+    def load_filtered_depth(self, item):
+        self.load_depths = False
+        return filtered_depth(self, item, original_getitem(self, item))
+
+    def depth_supervision_on_gpu(self, item, width, height):
+        """depth_rows and depth_supervision_in_normalized_frame on the GPU."""
+        depth = self.depth_maps_on_gpu[item]
+        if depth is None:
+            return torch.zeros((0, 2), device="cuda"), torch.zeros(0, device="cuda")
+        map_height, map_width = depth.shape
+        lines, columns = torch.nonzero(depth > 0, as_tuple=True)
+        x = ((columns + 0.5) * (width / map_width) - 0.5).clamp(0, width - 1)
+        y = ((lines + 0.5) * (height / map_height) - 0.5).clamp(0, height - 1)
+        depths = depth[lines, columns].float() * float(similarity_scale(self.parser.transform))
+        return torch.stack([x, y], dim=-1), depths
+
     dataset_class.__getitem__ = __getitem__
+    dataset_class.depth_supervision_on_gpu = depth_supervision_on_gpu
+    cache_with_images(dataset_class, "filtered_depths", load_filtered_depth)
+    original_preload = dataset_class.preload_images
+
+    def preload_images(self, *args, **kwargs):
+        original_preload(self, *args, **kwargs)
+        # Under --cache_images_gpu, DecodingLoader then builds the supervision.
+        if getattr(self, "encoded_images", None) is not None:
+            self.depth_maps_on_gpu = [None if depth is None else torch.from_numpy(depth).cuda()
+                                      for depth in self.filtered_depths]
+            self.filtered_depths = None
+
+    dataset_class.depth_maps_on_gpu = None
+    dataset_class.preload_images = preload_images
 
 
 # Rendered depth below this fraction of the scene scale means the ray hit
@@ -252,112 +452,76 @@ def composite_over_background(rendering, color):
     rendering.rasterization = rasterization_over_background
 
 
-def restrict_to_images(dataset_class, image_names):
-    """Keep only a block's images in both splits.
-
-    The split is still taken over the full model's indices, so an image held
-    out of the coarse run stays held out of every block.
-    """
-    original_init = dataset_class.__init__
-
-    def __init__(self, *args, **kwargs):
-        original_init(self, *args, **kwargs)
-        self.indices = np.array([index for index in self.indices
-                                 if self.parser.image_names[index] in image_names], dtype=int)
-
-    dataset_class.__init__ = __init__
-
-
-def train_block(trainer, coarse_checkpoint, points, owners, block, result_dir):
-    """Start from the coarse Gaussians around the block and render the rest frozen.
-
-    `trainer` is simple_trainer's namespace. The coarse Gaussians in the
-    block's expanded region become the trainable splats; the rest are
-    appended to every render with no gradient or optimizer state, so the
-    block's images never show content it would have to explain with floaters.
-    MCMC only: it reads nothing per Gaussian from the render, while
-    DefaultStrategy's densification would see the context in it.
-    """
-    coarse = torch.load(coarse_checkpoint, map_location="cpu", weights_only=True)["splats"]
-    context = {}
+def save_scene_transform(trainer, result_dir):
+    """Save the parser's COLMAP-to-normalized similarity, which the block merge reads."""
     original_create = trainer["create_splats_with_optimizers"]
 
     def create_splats_with_optimizers(parser, *args, **kwargs):
-        splats, optimizers = original_create(parser, *args, **kwargs)
         np.save(os.path.join(result_dir, "scene_transform.npy"), parser.transform)
-        means = block_gaussians.to_colmap(parser.transform, coarse["means"].numpy())
-        inside = torch.from_numpy(block_gaussians.expanded_region(means, points, owners, block))
-        print(f"Block: {int(inside.sum())} trainable and {int((~inside).sum())} frozen coarse Gaussians", flush=True)
-        for name, optimizer in optimizers.items():
-            device = splats[name].device
-            assert coarse[name].shape[1:] == splats[name].shape[1:], f"coarse {name} has another shape"
-            splats[name] = torch.nn.Parameter(coarse[name][inside].to(device))
-            optimizer.param_groups[0]["params"] = [splats[name]]
-            context[name] = coarse[name][~inside].to(device)
-        return splats, optimizers
-
-    runner_class = trainer["Runner"]
-    original_rasterize = runner_class.rasterize_splats
-
-    def rasterize_splats(self, *args, splats=None, **kwargs):
-        splats = self.splats if splats is None else splats
-        combined = {name: torch.cat([splats[name], context[name]]) for name in context}
-        return original_rasterize(self, *args, splats=combined, **kwargs)
+        return original_create(parser, *args, **kwargs)
 
     trainer["create_splats_with_optimizers"] = create_splats_with_optimizers
-    runner_class.rasterize_splats = rasterize_splats
 
 
-def take_option(name):
-    """Remove `name` and its value from the command line, returning the value."""
-    if name not in sys.argv:
-        return None
-    index = sys.argv.index(name)
-    value = sys.argv[index + 1]
-    del sys.argv[index:index + 2]
-    return value
+from mapping.backend.world_frame import GSPLAT_EXAMPLES_DIR  # noqa: E402
 
-
-sys.path.insert(0, EXAMPLES_DIR)
+sys.path.insert(0, GSPLAT_EXAMPLES_DIR)
 import gsplat  # noqa: E402
 import gsplat.distributed  # noqa: E402
 import gsplat.losses  # noqa: E402
 import gsplat.rendering  # noqa: E402
 import gsplat.strategy  # noqa: E402
+import datasets.colmap  # noqa: E402
 from datasets.colmap import Dataset, Parser  # noqa: E402
 from datasets.normalize import transform_points  # noqa: E402
-from gsplat_server.parameters import load_parameters  # noqa: E402
-from mapping import block_gaussians  # noqa: E402
+from common.parameters import load_parameters, masking_enabled  # noqa: E402
 from mapping.depth.depth_maps import (  # noqa: E402
-    DEPTH_SUFFIX,
     DepthFilter,
+    depth_map_from_message,
     depth_rows,
-    load_depth_map,
     supervised_depth,
 )
 from mapping.depth.point_cloud import POINT_CLOUD_NAME, read_point_cloud  # noqa: E402
-from mapping.file_listing import files_under  # noqa: E402
-from mapping.gsplat_regularization import stop_regularization_after_refinement  # noqa: E402
-from mapping.mask_gaussian import enable_mask_gaussian  # noqa: E402
-from gsplat_server.proto import gsplat_pb2  # noqa: E402
-from mapping.gsplat_world_frame import (  # noqa: E402
+from mapping.backend.depth_loss_schedule import schedule_depth_loss  # noqa: E402
+from common.progress import map_with_progress  # noqa: E402
+from mapping.image_records import (  # noqa: E402
+    IMAGES,
+    RECORDS_DIRECTORY,
+    depth_records,
+    image_records,
+    segmentation_records,
+)
+from mapping.image_selection import EXCLUDED_IMAGES_NAME, exclude_images  # noqa: E402
+from mapping.backend.mask_gaussian import enable_mask_gaussian  # noqa: E402
+from mapping.backend.per_image_metrics import record_per_image_metrics  # noqa: E402
+from mapping.backend.regularization import (  # noqa: E402
+    regularize_anisotropy,
+    stop_regularization_after_refinement,
+)
+from mapping.backend.pruning import (  # noqa: E402
+    attach_pruning, load_training_mask, pruning_steps, validate_pruning,
+)
+from mapping.backend.detail_split import validate_detail_split  # noqa: E402
+from common.proto import gsplat_pb2  # noqa: E402
+from mapping.backend.world_frame import (  # noqa: E402
     capture_scene_transform,
     depth_supervision_in_normalized_frame,
     export_in_colmap_frame,
+    similarity_scale,
 )
 
 
 def depth_loss_enabled(parameters):
     """Generated depths seed the Gaussians whenever run_depth is set, but only
     supervise them with a positive weight."""
-    return parameters.run_depth and parameters.depth_lambda > 0
+    return parameters.run_depth and parameters.depth_lambda_begin > 0
 
 
 def number(value):
     """Recover the decimal the parameter file was written with.
 
     float32 widens to values like 0.000600000028, which would otherwise reach
-    the trainer's log and saved config verbatim.
+    the trainer's saved config verbatim.
     """
     return f"{value:.7g}"
 
@@ -406,6 +570,8 @@ def load_job_parameters():
     except ValueError:
         return None
     parameters = load_parameters(sys.argv[parameter_index + 1])
+    validate_pruning(parameters)
+    validate_detail_split(parameters)
     flags = [
         "--data_factor", str(parameters.data_factor),
         "--max_steps", str(parameters.iterations),
@@ -427,7 +593,9 @@ def load_job_parameters():
         "--pose_opt_lr", number(parameters.pose_opt_lr),
     ]
     if depth_loss_enabled(parameters):
-        flags += ["--depth_loss", "--depth_lambda", number(parameters.depth_lambda)]
+        # A decaying weight is applied by schedule_depth_loss instead.
+        weight = 1.0 if parameters.depth_lambda_final > 0 else parameters.depth_lambda_begin
+        flags += ["--depth_loss", "--depth_lambda", number(weight)]
     if parameters.packed:
         flags.append("--packed")
     flags += strategy_flags(parameters)
@@ -438,57 +606,77 @@ def load_job_parameters():
     return parameters
 
 
+def skip_render_images(trainer_globals):
+    """Drop eval's side-by-side render PNGs, seconds each at full resolution; the metrics stay."""
+    with_imageio(trainer_globals, imwrite=lambda *arguments, **keywords: None)
+
+
 original_cli = gsplat.distributed.cli
 
 
-block_training = None
-mask_gaussians_weight = None
-
-
 def cli_with_configuration(function, configuration, verbose=False):
-    print("Training configuration:", flush=True)
-    pprint.pprint(vars(configuration), sort_dicts=False, width=100)
-    sys.stdout.flush()
-    # simple_trainer's functions and classes are only reachable once runpy has
-    # defined them, through the globals of its main.
-    if block_training is not None:
-        train_block(function.__globals__, *block_training, configuration.result_dir)
-    if mask_gaussians_weight is not None:
-        enable_mask_gaussian(function.__globals__, gsplat.strategy.DefaultStrategy, mask_gaussians_weight)
+    if parameters is not None and pruning_steps(parameters):
+        attach_pruning(function.__globals__, parameters)
+    if training and parameters.mcmc_detail_split_enabled:
+        from mapping.backend.detail_split_strategy import attach_detail_split
+        attach_detail_split(function.__globals__, configuration, parameters)
+    # simple_trainer's functions and classes are only reachable once
+    # runpy has defined them, through the globals of its main.
+    record_per_image_metrics(function.__globals__["Runner"])
+    # A --ckpt evaluation needs the masks too: it renders only the kept Gaussians.
+    if parameters is not None and parameters.mask_gaussians:
+        if parameters.strategy == gsplat_pb2.STRATEGY_MCMC:
+            print("mask_gaussians is ignored under STRATEGY_MCMC", flush=True)
+        else:
+            enable_mask_gaussian(function.__globals__, gsplat.strategy.DefaultStrategy, parameters.mask_lambda)
+    excluded_images_path = os.path.join(configuration.data_dir, EXCLUDED_IMAGES_NAME)
+    if os.path.exists(excluded_images_path):
+        exclude_images(Dataset, excluded_images_path)
+    save_scene_transform(function.__globals__, configuration.result_dir)
+    if render_images_skipped:
+        skip_render_images(function.__globals__)
     return original_cli(function, configuration, verbose=verbose)
 
 
 gsplat.distributed.cli = cli_with_configuration
-# --block <manifest.json>:<name> trains one block of block_partition.py's
-# manifest, from --coarse_checkpoint.
-block_option = take_option("--block")
-coarse_checkpoint = take_option("--coarse_checkpoint")
+render_images_skipped = "--skip_render_images" in sys.argv
+if render_images_skipped:
+    sys.argv.remove("--skip_render_images")
+image_records_path = None
+if "--image_records" in sys.argv:
+    flag_index = sys.argv.index("--image_records")
+    image_records_path = sys.argv[flag_index + 1]
+    del sys.argv[flag_index:flag_index + 2]
+if "--cache_images_gpu" in sys.argv:
+    # simple_trainer preloads under --cache_images; cache_encoded_images decides what.
+    sys.argv.remove("--cache_images_gpu")
+    if "--cache_images" not in sys.argv:
+        sys.argv.append("--cache_images")
+    cache_encoded_images(Dataset)
 parameters = load_job_parameters()
-if block_option is not None:
-    assert coarse_checkpoint is not None, "--block needs --coarse_checkpoint"
-    assert parameters is not None and parameters.strategy == gsplat_pb2.STRATEGY_MCMC, \
-        "block training needs STRATEGY_MCMC"
-    manifest_path, block_name = block_option.rsplit(":", 1)
-    block, block_index, block_points, block_owners = block_gaussians.load_block(manifest_path, block_name)
-    restrict_to_images(Dataset, set(block["training_images"]))
-    block_training = (coarse_checkpoint, block_points, block_owners, block_index)
-if parameters is not None and parameters.mask_gaussians:
-    if parameters.strategy == gsplat_pb2.STRATEGY_MCMC:
-        print("mask_gaussians is ignored under STRATEGY_MCMC", flush=True)
-    else:
-        mask_gaussians_weight = parameters.mask_lambda
+strategy_classes = [gsplat.strategy.DefaultStrategy, gsplat.strategy.MCMCStrategy]
 if parameters is not None and parameters.stop_regularization_after_refinement:
-    stop_regularization_after_refinement(
-        gsplat.losses, [gsplat.strategy.DefaultStrategy, gsplat.strategy.MCMCStrategy],
-        parameters.refine_stop_iter)
+    stop_regularization_after_refinement(gsplat.losses, strategy_classes, parameters.refine_stop_iter)
+if parameters is not None and parameters.anisotropy_reg_weight > 0:
+    regularize_anisotropy(
+        strategy_classes, parameters.anisotropy_reg_weight, parameters.max_scale_ratio)
 if parameters is not None and parameters.HasField("background_color"):
     composite_over_background(gsplat.rendering, parameters.background_color)
-downsample_images(Parser)
-attach_masks(Dataset)
-if parameters is not None and depth_loss_enabled(parameters):
+read_images_as_rgb(datasets.colmap)
+open_records(Parser, datasets.colmap, image_records_path)
+if parameters is None or masking_enabled(parameters):
+    attach_masks(Dataset)
+# A --ckpt run only evaluates: the checkpoint replaces the seed, and there is no loss.
+training = parameters is not None and "--ckpt" not in sys.argv
+if training and depth_loss_enabled(parameters):
+    # After attach_masks, so caching the depths reads the cached masks.
     attach_depths(Dataset, DepthFilter(min_confidence=parameters.depth_min_confidence))
     guard_depth_loss(gsplat.losses)
-if parameters is not None and parameters.run_depth:
+    if parameters.depth_lambda_final > 0:
+        schedule_depth_loss(
+            gsplat.losses, [gsplat.strategy.DefaultStrategy, gsplat.strategy.MCMCStrategy],
+            parameters.depth_lambda_begin, parameters.depth_lambda_final, parameters.refine_stop_iter)
+if training and parameters.run_depth:
     # MCMC never grows past cap_max, so leave it room to relocate and add.
     maximum_points = (
         int(0.8 * parameters.cap_max) if parameters.strategy == gsplat_pb2.STRATEGY_MCMC else None
@@ -496,4 +684,4 @@ if parameters is not None and parameters.run_depth:
     initialize_from_depth_points(Parser, maximum_points)
 capture_scene_transform(Parser)
 export_in_colmap_frame(gsplat)
-runpy.run_path(os.path.join(EXAMPLES_DIR, "simple_trainer.py"), run_name="__main__")
+runpy.run_path(os.path.join(GSPLAT_EXAMPLES_DIR, "simple_trainer.py"), run_name="__main__")

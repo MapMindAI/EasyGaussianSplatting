@@ -8,6 +8,7 @@ centre. Mapping the faces as a rig leaves global SfM one pose to solve per
 panorama instead of one per face, and holds the faces' relative orientations
 at their exact values.
 """
+import contextlib
 import json
 import subprocess
 import sys
@@ -20,17 +21,20 @@ import numpy as np
 import pycolmap
 from pycolmap import logging
 
+from common.record.recorder import RecordWriter, index_path
+
+from .image_records import RECORDS_DIRECTORY, image_message, image_record_path
 from .triton.extraction import GLOBAL_FEATURES_FILENAME
 
-# forward, up, right, in equirect camera axes (+X right, +Y up, +Z forward).
-# `right` is chosen so that (right, -up, forward) is right-handed -- i.e. a
-# proper rotation, matching the standard (x=right, y=down, z=forward) pinhole
-# camera frame -- which face_rotation() relies on for a valid camera pose.
+# forward, up, right, in equirect camera axes (+X left, +Y up, +Z forward).
+# That frame is right-handed, like the (x=right, y=down, z=forward) pinhole
+# camera frame, so each face's (right, -up, forward) is a proper rotation and
+# the faces are not mirrored.
 FACE_AXES = {
     "front": ((0, 0, 1), (0, 1, 0), (-1, 0, 0)),
-    "right": ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
+    "right": ((-1, 0, 0), (0, 1, 0), (0, 0, -1)),
     "back": ((0, 0, -1), (0, 1, 0), (1, 0, 0)),
-    "left": ((-1, 0, 0), (0, 1, 0), (0, 0, -1)),
+    "left": ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
     "up": ((0, 1, 0), (0, 0, -1), (-1, 0, 0)),
     "down": ((0, -1, 0), (0, 0, 1), (-1, 0, 0)),
 }
@@ -43,11 +47,6 @@ DEFAULT_FACES = ("front", "right", "back", "left", "up", "down")
 # The rig's reference sensor: every other face's sensor_from_rig is expressed
 # relative to this one.
 REFERENCE_FACE = "front"
-
-# A 90-degree face spans a 36 mm full-frame width at an 18 mm focal length, so
-# this EXIF gives a face_size / 2 pixel focal length at any face size.
-FOCAL_LENGTH_IN_35MM_FORMAT = 18
-
 
 def face_to_equirect_matrix(face):
     """Camera axes (x=right, y=down, z=forward) expressed in equirect-camera
@@ -87,7 +86,8 @@ def build_remap(face, face_size, equirect_width, equirect_height):
     directions = ndc @ to_equirect.T
     directions /= np.linalg.norm(directions, axis=-1, keepdims=True)
 
-    theta = np.arctan2(directions[..., 0], directions[..., 2])
+    # Longitude grows to the viewer's right, along -X.
+    theta = np.arctan2(-directions[..., 0], directions[..., 2])
     phi = np.arcsin(np.clip(directions[..., 1], -1.0, 1.0))
 
     map_x = ((theta / (2 * np.pi) + 0.5) * equirect_width).astype(np.float32)
@@ -97,26 +97,20 @@ def build_remap(face, face_size, equirect_width, equirect_height):
     return cv2.convertMaps(map_x, map_y, cv2.CV_16SC2)
 
 
-def face_camera(camera_id, face_size):
+def face_focal_length(face_size):
     # 90-degree FOV: tan(45 deg) == 1 spans the half-width of the face in NDC.
+    return face_size / 2.0
+
+
+def face_camera(camera_id, face_size):
     camera = pycolmap.Camera.create_from_model_name(
-        camera_id, "PINHOLE", face_size / 2.0, face_size, face_size
+        camera_id, "PINHOLE", face_focal_length(face_size), face_size, face_size
     )
     # The focal length comes from the reprojection rather than a calibration,
     # so it is exact; global SfM warns and falls back to estimating focal
     # lengths from the view graph unless it is told that.
     camera.has_prior_focal_length = True
     return camera
-
-
-def write_focal_length_exif(images_dir, faces):
-    subprocess.run(
-        ["exiftool", "-overwrite_original", "-n", "-ext", "jpg",
-         f"-FocalLength={FOCAL_LENGTH_IN_35MM_FORMAT}",
-         f"-FocalLengthIn35mmFormat={FOCAL_LENGTH_IN_35MM_FORMAT}",
-         *(str(images_dir / face) for face in faces)],
-        capture_output=True, text=True, check=True,
-    )
 
 
 def default_face_size(video_path):
@@ -195,10 +189,13 @@ def decode_command(video_path, step, pixel_format, use_cuda, frame_count=None):
 def cuda_decodes(video_path, step, pixel_format):
     """Whether NVDEC can decode this video, which needs a GPU run with the
     "video" driver capability and a codec and size the GPU supports."""
-    return subprocess.run(
+    result = subprocess.run(
         decode_command(video_path, step, pixel_format, use_cuda=True, frame_count=1),
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    ).returncode == 0
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+    )
+    if result.returncode != 0:
+        logging.warning(f"NVDEC cannot decode {video_path}: {result.stderr.strip()[-500:]}")
+    return result.returncode == 0
 
 
 def iter_panorama_frames(video_path, frame_rate):
@@ -221,11 +218,13 @@ def iter_panorama_frames(video_path, frame_rate):
         sys.exit(f"FFmpeg failed to decode {video_path}; see its error above")
 
 
-def write_face(path, panorama, remap):
-    cv2.imwrite(
-        str(path),
-        cv2.remap(panorama, *remap, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP),
-    )
+def render_face(panorama, remap):
+    """The face `remap` samples from `panorama`, JPEG-encoded."""
+    face = cv2.remap(panorama, *remap, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
+    encoded, jpeg = cv2.imencode(".jpg", face)
+    if not encoded:
+        raise RuntimeError("Could not encode a cube face")
+    return jpeg.tobytes()
 
 
 @dataclass(frozen=True)
@@ -261,13 +260,86 @@ def expected_image_count(videos, faces):
     return panorama_count * len(faces)
 
 
-def build_database(video_paths, workspace_path, frame_rate, face_size, faces):
-    """Writes `<workspace_path>/images/<face>/` and a `database.db` holding one
-    camera per face, the rig mounting them, and one frame per panorama. A
-    `face_size` of None takes the first video's `default_face_size`.
+def iter_sampled_panoramas(videos, frame_rate, face_size, faces):
+    """Yields (frame index, panorama, remap by face) for every sampled panorama
+    of `videos`, so callers render the faces they need."""
+    from tqdm import tqdm
 
-    Returns without touching a complete database: later stages write their own
-    output into that same file, so rebuilding it would throw their work away.
+    for video in videos:
+        remaps = {}
+        panoramas = tqdm(
+            iter_panorama_frames(video.path, frame_rate),
+            desc=f"Cube faces from {video.path.name}",
+            total=video.stop_frame_index - video.start_frame_index,
+            unit="panorama",
+        )
+        for local_index, panorama in enumerate(panoramas):
+            if not remaps:
+                height, width = panorama.shape[:2]
+                remaps = {face: build_remap(face, face_size, width, height) for face in faces}
+                logging.info(f"Panorama frames are {width}x{height}")
+            yield video.start_frame_index + local_index, panorama, remaps
+
+
+def write_image_records(videos, frame_rate, face_size, names, frame_fixes, records_path):
+    """Renders the cube-face images in `names` from `videos` into one record per
+    face under `records_path`; returns the names written, in order.
+    `frame_fixes` maps frame indices to the GPS fix their faces carry."""
+    parsed = [parse_image_name(name) for name in names]
+    faces = [face for face in FACE_AXES if face in {face for face, _ in parsed}]
+    frame_indices = {frame_index for _, frame_index in parsed}
+    # A video holding none of the names is not decoded at all.
+    videos = [
+        video for video in videos
+        if any(video.start_frame_index <= index < video.stop_frame_index for index in frame_indices)
+    ]
+    focal_length = face_focal_length(face_size)
+    written = []
+    pending = []
+
+    def write_face(writer, name, panorama, remap, fix):
+        writer.write(name, image_message(render_face(panorama, remap), focal_length, fix))
+
+    def wait_pending():
+        for name, task in pending:
+            task.result()
+            written.append(name)
+        pending.clear()
+
+    with contextlib.ExitStack() as stack:
+        # cv2 and the record syncs release the GIL, so the faces render and write
+        # in parallel; one task per face at a time keeps each record in order.
+        pool = stack.enter_context(ThreadPoolExecutor(len(faces)))
+        writers = {
+            face: stack.enter_context(RecordWriter(image_record_path(records_path, face)))
+            for face in faces
+        }
+        for frame_index, panorama, remaps in iter_sampled_panoramas(
+            videos, frame_rate, face_size, faces
+        ):
+            # The previous panorama's faces were written while FFmpeg decoded this one.
+            wait_pending()
+            fix = frame_fixes.get(frame_index)
+            for face in faces:
+                name = image_name(face, frame_index)
+                if name in names:
+                    task = pool.submit(write_face, writers[face], name, panorama, remaps[face], fix)
+                    pending.append((name, task))
+        wait_pending()
+    return written
+
+
+def build_database(video_paths, workspace_path, frame_rate, face_size, faces,
+                   frame_fixes):
+    """Writes the cube faces into `<workspace_path>/records/images/<face>` and a
+    `database.db` holding one camera per face, the rig mounting them, and one
+    frame per panorama. A `face_size` of None takes the first video's
+    `default_face_size`. `frame_fixes` maps frame indices to the GPS fix their
+    faces' records carry.
+
+    Returns without touching a complete database and records: later stages
+    write their own output into that same database, so rebuilding it would
+    throw their work away.
     """
     video_paths = [Path(video_path) for video_path in video_paths]
     if not video_paths:
@@ -276,7 +348,11 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces):
     desired_image_count = expected_image_count(videos, faces)
     workspace_path = Path(workspace_path)
     database_path = workspace_path / "database.db"
-    if database_path.exists():
+    records_path = workspace_path / RECORDS_DIRECTORY
+    records_complete = all(
+        index_path(image_record_path(records_path, face)).exists() for face in faces
+    )
+    if database_path.exists() and records_complete:
         with pycolmap.Database.open(database_path) as database:
             database_image_count = database.num_images()
             if desired_image_count and database_image_count == desired_image_count:
@@ -290,11 +366,22 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces):
     if face_size is None:
         face_size = default_face_size(video_paths[0])
 
-    images_dir = workspace_path / "images"
-    for face in faces:
-        (images_dir / face).mkdir(parents=True, exist_ok=True)
     database_path.unlink(missing_ok=True)
     (workspace_path / GLOBAL_FEATURES_FILENAME).unlink(missing_ok=True)
+    logging.info(
+        f"Database settings: frame_rate={frame_rate}, face_size={face_size}, "
+        f"faces={','.join(faces)}"
+    )
+    names = {
+        image_name(face, frame_index)
+        for video in videos
+        for frame_index in range(video.start_frame_index, video.stop_frame_index)
+        for face in faces
+    }
+    # The database lists what was decoded, which a video's frame count only estimates.
+    written = set(write_image_records(videos, frame_rate, face_size, names, frame_fixes, records_path))
+    if not written:
+        sys.exit(f"Extracted no frames from {', '.join(map(str, video_paths))}")
 
     cameras = {face: face_camera(index, face_size) for index, face in enumerate(faces, start=1)}
     rig = pycolmap.Rig()
@@ -304,72 +391,35 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces):
         if face != REFERENCE_FACE:
             rig.add_sensor(cameras[face].sensor_id, sensor_from_rig(face))
 
-    logging.info(
-        f"Database settings: frame_rate={frame_rate}, face_size={face_size}, "
-        f"faces={','.join(faces)}"
-    )
-
     image_id = 0
-    writes = []
-    # cv2 releases the GIL, so the faces remap and encode in parallel.
-    with ThreadPoolExecutor(len(faces)) as pool, pycolmap.Database.open(database_path) as database:
+    frame_indices = sorted({parse_image_name(name)[1] for name in written})
+    with (
+        pycolmap.Database.open(database_path) as database,
+        # One commit: per-row commits are a round trip each to a network mount,
+        # and an incomplete database is rebuilt anyway.
+        pycolmap.DatabaseTransaction(database),
+    ):
         for camera in cameras.values():
             database.write_camera(camera, use_camera_id=True)
         database.write_rig(rig, use_rig_id=True)
+        for frame_index in frame_indices:
+            frame = pycolmap.Frame()
+            frame.frame_id = frame_index + 1
+            frame.rig_id = rig.rig_id
+            for face in faces:
+                name = image_name(face, frame_index)
+                if name not in written:
+                    continue
+                image_id += 1
+                image = pycolmap.Image(
+                    name=name, camera_id=cameras[face].camera_id, image_id=image_id
+                )
+                database.write_image(image, use_image_id=True)
+                frame.add_data_id(image.data_id)
+            database.write_frame(frame, use_frame_id=True)
 
-        for video in videos:
-            remaps = {}
-            sample_count = video.stop_frame_index - video.start_frame_index
-            next_progress_percent = 20
-            for local_index, panorama in enumerate(iter_panorama_frames(video.path, frame_rate)):
-                frame_index = video.start_frame_index + local_index
-                if not remaps:
-                    height, width = panorama.shape[:2]
-                    remaps = {
-                        face: build_remap(face, face_size, width, height) for face in faces
-                    }
-                    logging.info(f"Panorama frames are {width}x{height}")
-
-                frame = pycolmap.Frame()
-                frame.frame_id = frame_index + 1
-                frame.rig_id = rig.rig_id
-                # The previous frame's faces encoded while FFmpeg decoded this one.
-                for write in writes:
-                    write.result()
-                writes = [
-                    pool.submit(
-                        write_face, images_dir / image_name(face, frame_index),
-                        panorama, remaps[face],
-                    )
-                    for face in faces
-                ]
-                for face in faces:
-                    image_id += 1
-                    image = pycolmap.Image(
-                        name=image_name(face, frame_index),
-                        camera_id=cameras[face].camera_id,
-                        image_id=image_id,
-                    )
-                    database.write_image(image, use_image_id=True)
-                    frame.add_data_id(image.data_id)
-                database.write_frame(frame, use_frame_id=True)
-                while (
-                    next_progress_percent <= 100
-                    and (local_index + 1) * 100 >= next_progress_percent * sample_count
-                ):
-                    logging.info(
-                        f"Extracted {next_progress_percent}% of {video.path} "
-                        f"({local_index + 1}/{sample_count} panorama frames)"
-                    )
-                    next_progress_percent += 20
-        for write in writes:
-            write.result()
-
-    if image_id == 0:
-        sys.exit(f"Extracted no frames from {', '.join(map(str, video_paths))}")
-    write_focal_length_exif(images_dir, faces)
     logging.info(
-        f"Registered {image_id // len(faces)} panorama frames x {len(faces)} faces "
+        f"Registered {len(frame_indices)} panorama frames x {len(faces)} faces "
         f"in {database_path}"
     )
     return videos

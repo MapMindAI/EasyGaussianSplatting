@@ -4,7 +4,7 @@
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DOCKER_IMAGE="${DOCKER_IMAGE:-ghcr.io/mapmindai/gaussiansplatting:latest}"
-# Overridden by callers whose host exposes its GPU differently, e.g. Jetson.
+# Overridden by callers whose host exposes its GPU differently.
 read -r -a DOCKER_GPU_FLAGS <<< "${DOCKER_GPU_FLAGS:---gpus all}"
 # Where the container reaches the Triton server the mapping stage infers
 # against. The default resolves to the Docker host, for a server published on

@@ -1,46 +1,28 @@
-import cv2
 import numpy as np
 import pytest
 
+from common.record.face_records import FaceRecordWriter
 from mapping.depth.depth_maps import (
     DepthFilter,
     DepthMap,
-    depth_path,
+    depth_map_from_message,
+    depth_message,
     depth_rows,
-    load_depth_map,
-    save_depth_map,
-    save_empty_depth_map,
     supervised_depth,
     training_masks,
     upsample,
     without_depth_discontinuities,
 )
+from mapping.image_records import segmentation_message, segmentation_records
 
 
-def test_maps_round_trip_with_confidence_and_scale(tmp_path):
-    path = depth_path(tmp_path, "front/frame.jpg")
-    depth = np.array([[0.0, 1.5], [80.0, 1000.0]])
-
-    save_depth_map(path, depth, [[0.2, 0.5], [1.0, 50.0]], 3.5)
-
-    loaded = load_depth_map(path)
-    assert path.name == "frame.jpg.npz"
-    np.testing.assert_allclose(loaded.depth, depth, rtol=1e-3)
-    # Stored in steps of 0.05, saturating at 12.75.
-    np.testing.assert_allclose(loaded.confidence, [[0.2, 0.5], [1.0, 12.75]], rtol=1e-6)
-    assert loaded.scale == 3.5
-    assert [entry.name for entry in path.parent.iterdir()] == ["frame.jpg.npz"]
+def test_an_empty_message_means_no_depth():
+    assert depth_map_from_message(depth_message(None)) is None
 
 
-def test_an_empty_map_means_no_depth(tmp_path):
-    save_empty_depth_map(tmp_path / "empty.npz")
-
-    assert load_depth_map(tmp_path / "empty.npz") is None
-
-
-def test_depth_beyond_float16_is_refused(tmp_path):
+def test_depth_beyond_float16_is_refused():
     with pytest.raises(ValueError, match="float16"):
-        save_depth_map(tmp_path / "far.npz", [[1e5]], [[1.0]], 1.0)
+        depth_message(DepthMap(np.array([[1e5]]), np.array([[1.0]]), 1.0))
 
 
 def test_supervised_depth_filters_confidence_scaled_range_and_mask():
@@ -50,33 +32,21 @@ def test_supervised_depth_filters_confidence_scaled_range_and_mask():
     confidence[1] = 0.4
     mask = np.ones((8, 8), dtype=bool)
     mask[6:] = False  # Covers the map's last row once resized.
-    grayscale = np.full((8, 8), 128, dtype=np.uint8)
 
-    kept = supervised_depth(DepthMap(depth, confidence, 2.0), grayscale, mask, DepthFilter(0.5, 0.1, 5.0))
+    kept = supervised_depth(DepthMap(depth, confidence, 2.0), mask, DepthFilter(0.5, 0.1, 5.0))
 
     assert kept[0, 0] == 0
     assert (kept[1] == 0).all() and (kept[3] == 0).all()
     assert (kept[2] == 2.0).all() and (kept[0, 1:] == 2.0).all()
-    lenient = supervised_depth(DepthMap(depth, confidence, 2.0), grayscale, None, DepthFilter(0.3, 0.1, 5.0))
+    lenient = supervised_depth(DepthMap(depth, confidence, 2.0), None, DepthFilter(0.3, 0.1, 5.0))
     assert (lenient[1:] == 2.0).all()
 
 
-def test_supervised_depth_drops_colour_edges():
-    grayscale = np.zeros((20, 20), dtype=np.uint8)
-    grayscale[:, 10:] = 255
-    depth_map = DepthMap(np.ones((20, 20), np.float32), np.ones((20, 20), np.float32), 1.0)
+def test_training_masks_read_recorded_masks_only(tmp_path):
+    with FaceRecordWriter(tmp_path / "segmentations") as writer:
+        writer.write("front/a.jpg", segmentation_message(np.array([[0, 255]], dtype=np.uint8)))
 
-    kept = supervised_depth(depth_map, grayscale, None, DepthFilter())
-
-    assert (kept[:, 9:11] == 0).any(axis=1).all()
-    assert kept[0, 0] == 1.0
-
-
-def test_training_masks_read_listed_masks_only(tmp_path):
-    (tmp_path / "front").mkdir()
-    cv2.imwrite(str(tmp_path / "front" / "a.jpg.png"), np.array([[0, 255]], dtype=np.uint8))
-
-    mask = training_masks(tmp_path)
+    mask = training_masks(segmentation_records(tmp_path))
 
     assert mask("front/a.jpg").tolist() == [[False, True]]
     assert mask("front/b.jpg") is None
@@ -122,3 +92,12 @@ def test_depth_rows_stay_inside_an_image_smaller_than_the_map():
     rows = depth_rows(np.ones((4, 4), dtype=np.float32), 2, 2)
 
     assert rows[:, :2].min() == 0 and rows[:, :2].max() == 1
+
+
+def test_depth_message_round_trip_at_stored_precision():
+    depth = np.array([[1.0, 2.5, 0.0], [4.0, 0.333, 7.0]], dtype=np.float32)
+    confidence = np.array([[0.0, 0.5, 1.0], [3.0, 20.0, 0.12]], dtype=np.float32)
+    restored = depth_map_from_message(depth_message(DepthMap(depth, confidence, 0.25)))
+    np.testing.assert_array_equal(restored.depth, depth.astype(np.float16).astype(np.float32))
+    np.testing.assert_allclose(restored.confidence, [[0, 0.5, 1], [3, 12.75, 0.1]], atol=1e-6)
+    assert restored.scale == 0.25

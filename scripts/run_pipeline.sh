@@ -22,7 +22,7 @@ REL_INSV="$(repo_relative_path "$1")"
 FRAME_RATE="${2:-}"
 OUTPUT_SIZE="${3:-8000x4000}"
 FACE_SIZE="${4:-}"
-PARAMETERS_FILE="${5:-${REPO_ROOT}/gsplat_server/config/gsplat_train_defaults.proto.txt}"
+PARAMETERS_FILE="${5:-${REPO_ROOT}/config/gsplat_train_defaults.proto.txt}"
 REL_PARAMETERS_FILE="$(repo_relative_path "${PARAMETERS_FILE}")"
 REL_OUTPUT_DIR="${REL_INSV%.*}_reconstruction"
 # The mapping workspace: images/<face>/, database.db, and sparse/0/.
@@ -44,24 +44,23 @@ docker run -i "${DOCKER_RUN_FLAGS[@]}" \
   "${DOCKER_IMAGE}" bash -s <<'CONTAINER'
 set -euo pipefail
 
-# The repo root, so mapping/ can import gsplat_server for the parameter schema.
+# The repo root, so mapping/ can import common/ for the parameter schema.
 export PYTHONPATH="${PWD}${PYTHONPATH:+:${PYTHONPATH}}"
 source scripts/gsplat_env.sh
 
 # --- 1. Stitch the capture into an equirectangular video --------------------
-bash scripts/insta360_stitch_video.sh "${INPUT_INSV}" "${OUTPUT_VIDEO}" "${OUTPUT_SIZE}"
+bash scripts/insta360/insta360_stitch_video.sh "${INPUT_INSV}" "${OUTPUT_VIDEO}" "${OUTPUT_SIZE}"
 
 # --- 2. Reconstruct it as a cube-map rig ------------------------------------
 MAPPING_ARGUMENTS=(--triton-url "${TRITON_URL}")
 if [ -n "${FRAME_RATE}" ]; then MAPPING_ARGUMENTS+=(--frame-rate "${FRAME_RATE}"); fi
 if [ -n "${FACE_SIZE}" ]; then MAPPING_ARGUMENTS+=(--face-size "${FACE_SIZE}"); fi
 
-python3 -m mapping.mapping_pipeline \
-  --workspace_path "${RECONSTRUCTION_DIR}" \
-  "${MAPPING_ARGUMENTS[@]}"
+# No INSV under the reconstruction, so this only maps.
+bash scripts/run_panorama_mapping.sh "${RECONSTRUCTION_DIR}" "${MAPPING_ARGUMENTS[@]}"
 
 # --- 3. Mask out people and sky, then train --------------------------------
-bash scripts/gsplat_segment.sh "${RECONSTRUCTION_DIR}" "${PARAMETERS_FILE}"
+bash scripts/gsplat/gsplat_segment.sh "${RECONSTRUCTION_DIR}" "${PARAMETERS_FILE}"
 
 export PYTORCH_ALLOC_CONF="${PYTORCH_ALLOC_CONF:-expandable_segments:True}"
 python3 mapping/train_gsplat_with_masks.py default \

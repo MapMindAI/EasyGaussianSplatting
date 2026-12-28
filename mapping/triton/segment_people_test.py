@@ -5,6 +5,8 @@ import cv2
 import numpy as np
 import pytest
 
+from common.record.recorder import RecordWriter
+from mapping.image_records import decode_mask, image_message, image_record_path, segmentation_records
 from mapping.triton import segment_people
 from mapping.triton.segment_people import dilate, mask_overlay, training_mask
 
@@ -48,10 +50,9 @@ def test_mask_overlay_marks_people_red_over_sky_magenta():
 @pytest.mark.parametrize("mask_people", [False, True])
 @pytest.mark.parametrize("mask_sky", [False, True])
 def test_mask_choices_only_run_enabled_models(tmp_path, monkeypatch, mask_people, mask_sky):
-    image_directory = tmp_path / "images" / "front"
-    image_directory.mkdir(parents=True)
     image = np.full((2, 3, 3), 80, dtype=np.uint8)
-    cv2.imwrite(str(image_directory / "frame.png"), image)
+    with RecordWriter(image_record_path(tmp_path, "front")) as writer:
+        writer.write("front/000000.jpg", image_message(cv2.imencode(".jpg", image)[1].tobytes(), 1.5, None))
     people = np.array([[True, False, False], [False, False, False]])
     sky = np.array([[False, True, False], [False, False, False]])
     calls = []
@@ -81,7 +82,7 @@ def test_mask_choices_only_run_enabled_models(tmp_path, monkeypatch, mask_people
         SkySegmenter=SkySegmenter,
     ))
     arguments = [
-        "segment_people", str(tmp_path / "images"), str(tmp_path / "masks"),
+        "segment_people", str(tmp_path),
         "--mask-people" if mask_people else "--no-mask-people",
         "--mask-sky" if mask_sky else "--no-mask-sky",
         "--dilation", "0", "--num-threads", "1",
@@ -96,14 +97,14 @@ def test_mask_choices_only_run_enabled_models(tmp_path, monkeypatch, mask_people
     assert ("load sky" in calls) == mask_sky
     assert ("mask sky" in calls) == mask_sky
     if not (mask_people or mask_sky):
-        assert not (tmp_path / "masks").exists()
+        assert not (tmp_path / "segmentations").exists()
         assert not (tmp_path / "debug").exists()
         return
 
     blocked = (people & mask_people) | (sky & mask_sky)
-    mask = cv2.imread(str(tmp_path / "masks/front/frame.png.png"), cv2.IMREAD_GRAYSCALE)
-    assert np.array_equal(mask, training_mask(blocked))
-    overlay = cv2.imread(str(tmp_path / "debug/front/frame.png.png"))
+    with segmentation_records(tmp_path) as masks:
+        assert np.array_equal(decode_mask(masks.read("front/000000.jpg")), ~blocked)
+    overlay = cv2.imread(str(tmp_path / "debug/front/000000.jpg.png"))
     expected_pixels = {
         (True, False): [[40, 40, 168], [40, 40, 40], [40, 40, 40]],
         (False, True): [[40, 40, 40], [168, 40, 168], [40, 40, 40]],
