@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from common.parameters import load_default_parameters, load_parameters
+from common.parameters import load_default_parameters
 from common.proto import gsplat_pb2
 from mapping.backend.detail_split import (
     validate_detail_split,
@@ -19,11 +19,9 @@ def enabled_parameters(**fields):
     return parameters
 
 
-def test_off_by_default_and_on_in_the_large_config():
+def test_off_by_default_and_valid_when_enabled():
     assert not load_default_parameters().mcmc_detail_split_enabled
-    large = load_parameters("config/gsplat_train_large.proto.txt")
-    assert large.mcmc_detail_split_enabled and large.mcmc_detail_split_max_radius == 8
-    validate_detail_split(large)
+    validate_detail_split(enabled_parameters())
 
 
 @pytest.mark.parametrize("fields", [

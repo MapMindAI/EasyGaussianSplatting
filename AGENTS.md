@@ -81,7 +81,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── pruning_test.py       # Pruning settings, masks, and retained rows.
 │   │   ├── pruning_gpu_test.py   # CUDA scoring, subdivision, and optimizer/scene state.
 │   │   ├── detail_split.py       # Detail-aware MCMC splitting settings, checked without torch.
-│   │   ├── detail_split_test.py  # Defaults, the large config, and invalid settings.
+│   │   ├── detail_split_test.py  # Defaults and invalid settings.
 │   │   ├── detail_split_strategy.py # Signals, scores, long-axis split, the strategy, and the Runner hook.
 │   │   ├── detail_split_strategy_test.py # Signals, scores, split geometry, optimizer state, and a refinement.
 │   │   ├── regularization.py     # Stop regularization after refinement; anisotropy penalty.
