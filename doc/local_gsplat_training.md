@@ -159,8 +159,10 @@ for measured comparisons.
 The Gaussian learning rates match `simple_trainer`, except `opacities_lr` 0.005
 with `min_opacity` 0.01 and `opacity_reg_weight` 0.01, the best cell of the
 [opacity grid sweep](https://github.com/MapMindAI/EasyGaussianSplatting/wiki/Benchmark---Opacity-Grid-Sweep).
-`gsplat_train_large.proto.txt` lowers `min_opacity` and `means_lr` to limit
-relocation at 30M Gaussians; its comments hold the measurements. Override the
+`gsplat_train_large.proto.txt` trains `STRATEGY_DEFAULT` with
+[MaskGaussian](#maskgaussian-with-defaultstrategy); under
+`strategy=STRATEGY_MCMC`, its lower `min_opacity` and `means_lr` limit
+relocation at 30M Gaussians, as its comments measure. Override the
 rates as `means_lr`, `scales_lr`, `opacities_lr`, `quats_lr`, `sh0_lr` or
 `shN_lr`; `pose_opt_lr` applies when `pose_opt` is true.
 
