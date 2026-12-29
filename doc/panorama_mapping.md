@@ -147,12 +147,14 @@ scripts/run_panorama_mapping.sh data/pano_mapping 4000x2000 --frame-rate 1
 ```
 
 The workspace ends up holding `records/`, `database.db`,
-`global_features.npz`, `sparse/0/`, and `excluded_images.txt`; point colours
+`global_features.npz`, `sparse/0/`, `mapping_report.md`
+([its contents](multi_camera_mapping.md#the-report)), and `excluded_images.txt`; point colours
 come from the records. Segmentation, depth, and training read them too, and
 write the masks and depths into `records/segmentations/` and `records/depths/`.
 
 `record.Image.meta` holds optional `META` metadata; its optional `int64 timestamp`
-is the capture time in Unix nanoseconds (UTC). Current writers leave it unset.
+is the capture time in Unix nanoseconds (UTC). The panorama pipeline leaves it unset;
+[multi-camera mapping](multi_camera_mapping.md) needs it.
 
 ## Adding images the map left out
 
@@ -272,6 +274,7 @@ the way back:
   "translation": [758056.17, 2521539.32, 39.79],
   "frames_aligned": 13,
   "horizontal_residual_rms_metres": 5.59,
+  "horizontal_residual_median_metres": 4.12,
   "gps_source": "data/LRV_xxx.lrv"
 }
 ```
