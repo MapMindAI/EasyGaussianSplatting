@@ -23,7 +23,7 @@ from pycolmap import logging
 
 from common.record.recorder import RecordWriter, index_path
 
-from .image_records import RECORDS_DIRECTORY, image_message, image_record_path
+from .image_records import RECORDS_DIRECTORY, encode, image_message, image_record_path
 from .triton.extraction import GLOBAL_FEATURES_FILENAME
 
 # forward, up, right, in equirect camera axes (+X left, +Y up, +Z forward).
@@ -221,10 +221,7 @@ def iter_panorama_frames(video_path, frame_rate):
 def render_face(panorama, remap):
     """The face `remap` samples from `panorama`, JPEG-encoded."""
     face = cv2.remap(panorama, *remap, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
-    encoded, jpeg = cv2.imencode(".jpg", face)
-    if not encoded:
-        raise RuntimeError("Could not encode a cube face")
-    return jpeg.tobytes()
+    return encode(face)
 
 
 @dataclass(frozen=True)
@@ -329,6 +326,41 @@ def write_image_records(videos, frame_rate, face_size, names, frame_fixes, recor
     return written
 
 
+def write_rig_database(database_path, cameras, frames):
+    """Writes a database of one rig holding `cameras`, by face, each mounted on
+    the reference face as `sensor_from_rig` puts it. `frames` maps each frame id
+    to its image names by face."""
+    rig = pycolmap.Rig()
+    rig.rig_id = 1
+    rig.add_ref_sensor(cameras[REFERENCE_FACE].sensor_id)
+    for face, camera in cameras.items():
+        if face != REFERENCE_FACE:
+            rig.add_sensor(camera.sensor_id, sensor_from_rig(face))
+
+    image_id = 0
+    with (
+        pycolmap.Database.open(database_path) as database,
+        # One commit: per-row commits are a round trip each to a network mount,
+        # and an incomplete database is rebuilt anyway.
+        pycolmap.DatabaseTransaction(database),
+    ):
+        for camera in cameras.values():
+            database.write_camera(camera, use_camera_id=True)
+        database.write_rig(rig, use_rig_id=True)
+        for frame_id, names in frames.items():
+            frame = pycolmap.Frame()
+            frame.frame_id = frame_id
+            frame.rig_id = rig.rig_id
+            for face, name in names.items():
+                image_id += 1
+                image = pycolmap.Image(
+                    name=name, camera_id=cameras[face].camera_id, image_id=image_id
+                )
+                database.write_image(image, use_image_id=True)
+                frame.add_data_id(image.data_id)
+            database.write_frame(frame, use_frame_id=True)
+
+
 def build_database(video_paths, workspace_path, frame_rate, face_size, faces,
                    frame_fixes):
     """Writes the cube faces into `<workspace_path>/records/images/<face>` and a
@@ -384,39 +416,13 @@ def build_database(video_paths, workspace_path, frame_rate, face_size, faces,
         sys.exit(f"Extracted no frames from {', '.join(map(str, video_paths))}")
 
     cameras = {face: face_camera(index, face_size) for index, face in enumerate(faces, start=1)}
-    rig = pycolmap.Rig()
-    rig.rig_id = 1
-    rig.add_ref_sensor(cameras[REFERENCE_FACE].sensor_id)
-    for face in faces:
-        if face != REFERENCE_FACE:
-            rig.add_sensor(cameras[face].sensor_id, sensor_from_rig(face))
-
-    image_id = 0
     frame_indices = sorted({parse_image_name(name)[1] for name in written})
-    with (
-        pycolmap.Database.open(database_path) as database,
-        # One commit: per-row commits are a round trip each to a network mount,
-        # and an incomplete database is rebuilt anyway.
-        pycolmap.DatabaseTransaction(database),
-    ):
-        for camera in cameras.values():
-            database.write_camera(camera, use_camera_id=True)
-        database.write_rig(rig, use_rig_id=True)
-        for frame_index in frame_indices:
-            frame = pycolmap.Frame()
-            frame.frame_id = frame_index + 1
-            frame.rig_id = rig.rig_id
-            for face in faces:
-                name = image_name(face, frame_index)
-                if name not in written:
-                    continue
-                image_id += 1
-                image = pycolmap.Image(
-                    name=name, camera_id=cameras[face].camera_id, image_id=image_id
-                )
-                database.write_image(image, use_image_id=True)
-                frame.add_data_id(image.data_id)
-            database.write_frame(frame, use_frame_id=True)
+    write_rig_database(database_path, cameras, {
+        frame_index + 1: {
+            face: name for face in faces if (name := image_name(face, frame_index)) in written
+        }
+        for frame_index in frame_indices
+    })
 
     logging.info(
         f"Registered {len(frame_indices)} panorama frames x {len(faces)} faces "

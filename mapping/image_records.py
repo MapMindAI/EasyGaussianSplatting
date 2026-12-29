@@ -48,6 +48,14 @@ def decode(image):
     return cv2.imdecode(np.frombuffer(image.jpeg, np.uint8), cv2.IMREAD_COLOR)
 
 
+def encode(image_bgr):
+    """A BGR array as an Image message's JPEG."""
+    encoded, jpeg = cv2.imencode(".jpg", image_bgr)
+    if not encoded:
+        raise RuntimeError("Could not encode an image")
+    return jpeg.tobytes()
+
+
 def segmentation_message(training_mask):
     """A uint8 training mask, 255 where training looks, as a Segmentation."""
     return record_pb2.Segmentation(mask_png=cv2.imencode(".png", training_mask)[1].tobytes())

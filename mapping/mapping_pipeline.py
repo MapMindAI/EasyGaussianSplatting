@@ -38,6 +38,7 @@ from .image_records import (
     image_records,
     point_colors,
 )
+from .mapping_report import write_report
 from .panorama_database import (
     DEFAULT_FACES,
     FACE_AXES,
@@ -123,10 +124,10 @@ def align_up_axis(reconstruction):
     logging.info(f"Rotated {np.round(down, 3)} to -Z, so the map is +Z up")
 
 
-def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
-                       gps_source=None, revise=None):
-    """Reconstructs `<workspace_path>/database.db` into `sparse/`. `revise`
-    maps the solved main model to the one to finish, or raises to write nothing.
+def run_global_mapping(workspace_path, options, track=None, revise=None):
+    """Reconstructs `<workspace_path>/database.db` into `sparse/` with the global
+    mapper `options`. `revise` maps the solved main model to the one to finish,
+    or raises to write nothing.
 
     Levelling runs before any GPS alignment, which is then restricted to a turn
     about the vertical so it keeps that levelling: the track's altitudes are far
@@ -134,12 +135,13 @@ def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
     """
     workspace_path = Path(workspace_path)
     sparse_dir = workspace_path / "sparse"
+    gps_source = ", ".join(map(str, track.sources)) if track is not None else None
     # The faces live in records, which point_colors reads; pycolmap requires an
     # existing image directory, so COLMAP gets an empty one and warns per image.
     # It writes its models elsewhere, as sparse/ takes only the finished ones.
     with tempfile.TemporaryDirectory() as no_images, tempfile.TemporaryDirectory() as unfinished:
         reconstructions = pycolmap.global_mapping(
-            workspace_path / "database.db", no_images, unfinished, build_global_mapper_options()
+            workspace_path / "database.db", no_images, unfinished, options
         )
     if not reconstructions:
         raise RuntimeError("Global mapping produced no reconstruction")
@@ -148,12 +150,12 @@ def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
     with image_records(workspace_path / RECORDS_DIRECTORY) as records:
         for model in reconstructions.values():
             point_colors(model, records)
+        record_names = records.names()
     for index, model in sorted(reconstructions.items()):
         align_up_axis(model)
+        residuals = None
         if track is not None:
-            aligned = gps.align_to_track(
-                model, track, REFERENCE_FACE, seconds_per_frame
-            )
+            aligned = gps.align_to_track(model, track, REFERENCE_FACE, None)
             # Only the first model shares the workspace's transform file, and it
             # is the one the later stages read out of sparse/0.
             if aligned is not None and index == 0:
@@ -163,6 +165,9 @@ def run_global_mapping(workspace_path, track=None, seconds_per_frame=None,
                 )
         (sparse_dir / str(index)).mkdir(parents=True, exist_ok=True)
         model.write(sparse_dir / str(index))
+        # As the transform file, for the model the later stages read.
+        if index == 0:
+            write_report(workspace_path, model, record_names, residuals, gps_source)
         logging.info(
             f"Wrote {sparse_dir / str(index)}: {model.num_reg_images()} images, "
             f"{model.num_points3D()} points"
@@ -289,9 +294,10 @@ def run_pipeline(workspace_path, triton_url, selection, frame_rate=2.0,
     if stage in ("all", "extraction"):
         run_extraction_stage(workspace_path, triton_url, keypoint_threshold, num_threads)
     if stage in ("all", "matching"):
+        videos = sampled_videos(discover_required_videos(workspace_path), frame_rate)
         run_matching_stage(
-            workspace_path, triton_url, selection, frame_rate, matcher, match_threshold,
-            num_threads,
+            workspace_path, triton_url, selection, [video.start_frame_index for video in videos],
+            matcher, match_threshold, num_threads,
         )
     if stage in ("all", "mapping"):
         return run_mapping_stage(workspace_path, frame_rate)
@@ -339,10 +345,9 @@ def run_extraction_stage(workspace_path, triton_url, keypoint_threshold, num_thr
         )
 
 
-def run_matching_stage(workspace_path, triton_url, selection, frame_rate, matcher,
+def run_matching_stage(workspace_path, triton_url, selection, video_starts, matcher,
                        match_threshold, num_threads):
     logging.info(f"Stage 3/4: {matcher} matching")
-    videos = sampled_videos(discover_required_videos(workspace_path), frame_rate)
     with image_records(workspace_path / RECORDS_DIRECTORY) as records:
         def threshold(name):
             return MATCH_THRESHOLDS[name] if match_threshold is None else match_threshold
@@ -368,7 +373,7 @@ def run_matching_stage(workspace_path, triton_url, selection, frame_rate, matche
             workspace_path,
             feature_matcher,
             selection,
-            [video.start_frame_index for video in videos],
+            video_starts,
             num_threads,
             fallback_matcher,
         )
@@ -383,28 +388,17 @@ def run_mapping_stage(workspace_path, frame_rate, revise=None):
     # Always resolved, unlike the stages above: it is the cheap one, and it is
     # where levelling and GPS alignment happen, so a rerun has to redo it for a
     # changed track or a changed alignment to reach the saved model.
-    source = ", ".join(map(str, track.sources)) if track is not None else None
     logging.info("Stage 4/4: global mapping")
-    run_global_mapping(workspace_path, track, None, source, revise)
+    run_global_mapping(workspace_path, build_global_mapper_options(), track, revise)
     return workspace_path / "sparse" / "0"
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--workspace_path", required=True,
-                        help="directory containing MP4 videos and reconstruction output")
+def add_stage_arguments(parser, extra_stages=()):
+    """The options every mapping pipeline shares: --stage, which also takes the
+    pipeline's own `extra_stages`, and the features' and matching's."""
     add_endpoint_argument(
         parser, "features, else the EasyTensorRT ONNX models run in-process"
     )
-    parser.add_argument("--frame-rate", type=float, default=2.0,
-                        help="frames per second to sample from the video (default: 2.0)")
-    parser.add_argument("--face-size", type=int, default=None,
-                        help="width/height in pixels of each cube face "
-                             "(default: a quarter of the video width, which keeps "
-                             "the panorama's angular resolution)")
-    parser.add_argument("--faces", default=",".join(DEFAULT_FACES),
-                        help=f"comma-separated subset of {','.join(FACE_AXES)} "
-                             f"(default: {','.join(DEFAULT_FACES)})")
     parser.add_argument("--keypoint-threshold", type=float, default=0.015,
                         help="SuperPoint detection score threshold (default: 0.015)")
     parser.add_argument("--matcher", choices=(*MATCH_THRESHOLDS, MERGED_MATCHER),
@@ -435,26 +429,51 @@ def main():
     parser.add_argument("--num-threads", type=int, default=8,
                         help="worker threads calling the models (default: 8)")
     parser.add_argument("--stage", default="all",
-                        choices=("all", "database", "extraction", "matching", "mapping"),
-                        help="database: cube-map images, database, and GPS; "
+                        choices=("all", "database", "extraction", "matching", "mapping", *extra_stages),
+                        help="database: the rig database; "
                              "extraction: SuperPoint/SALAD features; "
                              "matching: pair selection and --matcher; "
                              "mapping: global mapping of a matched database "
                              "(default: all)")
+
+
+def parse_stage_arguments(parser):
     args = parser.parse_args()
     if args.matcher == MERGED_MATCHER and args.match_threshold is not None:
         parser.error("--match-threshold needs --matcher lightglue or flexglue")
     logging.info(f"Parameters: {vars(args)}")
+    return args
+
+
+def pair_selection(args):
+    return PairSelection(
+        num_sequential=args.num_sequential,
+        num_retrieval=args.num_retrieval,
+        num_retrieval_excluded=args.num_retrieval_excluded,
+        max_retrieval_distance=args.max_retrieval_distance,
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workspace_path", required=True,
+                        help="directory containing MP4 videos and reconstruction output")
+    parser.add_argument("--frame-rate", type=float, default=2.0,
+                        help="frames per second to sample from the video (default: 2.0)")
+    parser.add_argument("--face-size", type=int, default=None,
+                        help="width/height in pixels of each cube face "
+                             "(default: a quarter of the video width, which keeps "
+                             "the panorama's angular resolution)")
+    parser.add_argument("--faces", default=",".join(DEFAULT_FACES),
+                        help=f"comma-separated subset of {','.join(FACE_AXES)} "
+                             f"(default: {','.join(DEFAULT_FACES)})")
+    add_stage_arguments(parser)
+    args = parse_stage_arguments(parser)
 
     model_dir = run_pipeline(
         args.workspace_path,
         optional_endpoint(args.triton_url),
-        PairSelection(
-            num_sequential=args.num_sequential,
-            num_retrieval=args.num_retrieval,
-            num_retrieval_excluded=args.num_retrieval_excluded,
-            max_retrieval_distance=args.max_retrieval_distance,
-        ),
+        pair_selection(args),
         frame_rate=args.frame_rate,
         face_size=args.face_size,
         faces=parse_faces(args.faces),
