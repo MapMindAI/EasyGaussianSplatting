@@ -67,6 +67,10 @@ Inside the container, `scripts/run_panorama_mapping.sh <workspace>` stitches
 and maps without training; `scripts/remap_unregistered.sh <workspace>` then tries to
 add the images that map left out. See [doc/panorama_mapping.md](doc/panorama_mapping.md).
 
+`scripts/run_multi_camera_mapping.sh <capture>` instead maps one to four rigidly
+mounted cameras from their image records; see
+[doc/multi_camera_mapping.md](doc/multi_camera_mapping.md).
+
 To stitch without reconstructing,
 `scripts/insta360/insta360_run_stitch.sh <workspace>` stitches every INSV under that
 workspace; see [doc/tools.md](doc/tools.md).

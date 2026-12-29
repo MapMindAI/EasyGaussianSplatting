@@ -314,9 +314,9 @@ class CaptureTracks:
 def position_of(track, image_name, seconds_per_frame):
     """Where the track puts a database image, or None if it cannot place it."""
     _, index = parse_image_name(image_name)
-    if isinstance(track, CaptureTracks):
-        return track.position_at_frame(index)
-    return track.position_at(index * seconds_per_frame)
+    if isinstance(track, GpsTrack):
+        return track.position_at(index * seconds_per_frame)
+    return track.position_at_frame(index)
 
 
 def write_pose_priors(database_path, track, seconds_per_frame):
@@ -475,7 +475,7 @@ def align_to_track(reconstruction, track, reference_face, seconds_per_frame):
     logging.info(
         f"Aligned {len(map_positions)} frames to GPS: scale {transform.scale:.4f}, "
         f"horizontal residual {float(np.sqrt(np.mean(residuals ** 2))):.2f} m RMS "
-        f"(max {float(residuals.max()):.2f} m)"
+        f"(median {float(np.median(residuals)):.2f} m, max {float(residuals.max()):.2f} m)"
     )
     return pycolmap.Sim3d(1.0, pycolmap.Rotation3d(), centre), residuals
 
@@ -491,6 +491,7 @@ def save_transform(workspace_path, local_to_world, epsg, residuals, source):
         "translation": local_to_world.translation.tolist(),
         "frames_aligned": len(residuals),
         "horizontal_residual_rms_metres": float(np.sqrt(np.mean(residuals ** 2))),
+        "horizontal_residual_median_metres": float(np.median(residuals)),
         "gps_source": str(source),
     }, indent=2) + "\n")
     logging.info(f"Wrote {path}")

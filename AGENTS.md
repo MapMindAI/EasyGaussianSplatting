@@ -93,6 +93,11 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   │   ├── split_ply_test.py     # PLY round trip, bisection, and both limits.
 │   │   ├── world_frame.py        # Undo gsplat's world normalization on export; drop half-float-unrepresentable Gaussians.
 │   │   └── world_frame_test.py   # Similarity inverse, the export wiring, and the dropped Gaussians.
+│   ├── multi_camera/             # Input and output of the multi-camera pipeline.
+│   │   ├── trajectory.py         # The capture's GPS track by image timestamp.
+│   │   ├── trajectory_test.py    # Interpolation at the images' timestamps.
+│   │   ├── undistortion.py       # The mapped images and model as pinhole ones, for training.
+│   │   └── undistortion_test.py  # The crop, and images against the moved keypoints.
 │   ├── block/                    # Block training of large scenes (doc/block_training.md).
 │   │   ├── partition.py          # Grid, tree, and covisibility-graph training blocks.
 │   │   ├── partition_test.py     # Splits, ownership, expansion, and frame assignment.
@@ -115,6 +120,11 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── gps.py                    # Capture GPS as face EXIF, UTM priors, and map alignment.
 │   ├── gps_test.py               # Track parsing, the fit, and the alignment.
 │   ├── mapping_pipeline_test.py  # Gravity levelling of the solved map.
+│   ├── mapping_report.py         # Each mapping run's report: the map, its cameras, and the GPS accuracy.
+│   ├── mapping_report_test.py    # Distortion in pixels, image counts, and GPS residuals.
+│   ├── multi_camera_pipeline.py  # The mapping stages for one to four rigidly mounted cameras.
+│   ├── multi_camera_database.py  # Image records to a rig database, grouped by timestamp.
+│   ├── multi_camera_database_test.py # Time association, the rig, and refused cameras.
 │   ├── remap_unregistered.py     # Images a mapping left out linked to its map, mapped again, and joined.
 │   ├── remap_unregistered_test.py # Failed pairs dropped, and the backup before the map is replaced.
 │   ├── join_parts.py             # Weakly linked parts of a map placed by their matches.
@@ -125,6 +135,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 ├── scripts/
 │   ├── run_pipeline.sh           # Host: the whole pipeline in one `docker run`.
 │   ├── run_panorama_mapping.sh   # Container: stitch any INSV, cube-map mapping, image selection.
+│   ├── run_multi_camera_mapping.sh # Container: map a multi-camera capture into <capture>/colmap.
 │   ├── remap_unregistered.sh     # Container: link the images a mapping left out, and map again.
 │   ├── docker_common.sh          # Shared helpers for the host-side scripts.
 │   ├── gsplat_env.sh             # Container: activate the gsplat conda env.

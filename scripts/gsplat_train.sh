@@ -83,8 +83,8 @@ if [[ -n "${GSPLAT_LOCAL_DIR:-}" ]]; then
   shopt -u nullglob
   echo "Copying ${INPUTS[*]##*/} to ${DATA_PATH}"
   mkdir -p "${DATA_PATH}"
-  # -u skips files an earlier run already copied.
-  cp -a -u "${INPUTS[@]}" "${DATA_PATH}/"
+  # -u skips files an earlier run already copied; -L copies what a linked records/ holds.
+  cp -a -u -L "${INPUTS[@]}" "${DATA_PATH}/"
 fi
 
 python3 mapping/train_gsplat_with_masks.py default \
