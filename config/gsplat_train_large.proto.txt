@@ -20,17 +20,10 @@ refine_every: 200
 reset_every: 6000
 
 # Densification strategy: STRATEGY_DEFAULT or STRATEGY_MCMC.
-# DEFAULT has no ceiling on the count, so watch GPU memory: raise grow_grad2d
-# or mask_lambda if it runs out. The 30M MCMC measurements below predate it;
-# strategy=STRATEGY_MCMC goes back to them, and ignores the masks.
-strategy: STRATEGY_DEFAULT
-# MaskGaussian: learn a keep/drop mask per Gaussian and prune the dropped ones.
-# Needs our gsplat fork. A higher mask_lambda prunes more.
-mask_gaussians: true
-mask_lambda: 0.0005
+strategy: STRATEGY_MCMC
 # MCMC only: Gaussian count to converge to. Ignored by STRATEGY_DEFAULT.
 cap_max: 30000000
-# MCMC only: relocate Gaussians at or below this opacity during refinement.
+# Relocate Gaussians at or below this opacity during refinement.
 min_opacity: 0.005
 mcmc_prune_keep_cap_max: true
 # Splitting detailed Gaussians helped at 10M Gaussians (wiki: Development -
