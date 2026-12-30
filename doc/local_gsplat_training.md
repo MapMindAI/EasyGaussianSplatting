@@ -277,6 +277,10 @@ The evaluation's Gaussian count includes the others; the log's
 `Export keeps N of M` line has the exported count. `STRATEGY_MCMC` ignores the
 option, since it holds `cap_max`. It needs an image built with the fork.
 
+`config/gsplat_train_mask_gaussian.proto.txt` holds these settings for large
+scenes, with `opacity_reg_weight` and `scale_reg_weight` at 0: DEFAULT prunes the
+Gaussians those penalties fade.
+
 In the container, `mapping/benchmark/mask_gaussian_benchmark.sh <workspace> [parameters.proto.txt] [field=value...]`
 runs the mask tests, then trains MCMC, DEFAULT, and DEFAULT with masks at two
 `mask_lambda` values and compares them in the

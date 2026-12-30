@@ -1,0 +1,62 @@
+# gsplat_train_large.proto.txt for STRATEGY_DEFAULT with MaskGaussian: a compact
+# model for large scenes (doc/local_gsplat_training.md). On a street capture it
+# exported 7.6M Gaussians at 24.63 dB PSNR, against 21.9M at 24.72 dB without
+# masks and 30M at 25.33 dB with gsplat_train_large.proto.txt.
+#
+# Nothing caps the Gaussian count: watch GPU memory.
+
+# Number of optimization steps and evaluation/save schedule.
+iterations: 80000
+# Hold out every test_every-th image for the final evaluation; raise it on large captures.
+test_every: 64
+# COLMAP image downsample factor used by the trainer.
+data_factor: 1
+
+refine_stop_iter: 70000
+refine_every: 200
+reset_every: 6000
+
+strategy: STRATEGY_DEFAULT
+# Learn a keep/drop mask per Gaussian and prune the dropped ones.
+mask_gaussians: true
+# Higher prunes more: 0.005 cost 0.8 dB PSNR.
+mask_lambda: 0.0005
+# DEFAULT prunes the Gaussians these penalties fade, where MCMC relocates them:
+# 0.01 each cost 0.5 dB PSNR.
+opacity_reg_weight: 0
+scale_reg_weight: 0
+
+# Spherical-harmonic degree for view-dependent colour.
+sh_degree: 0
+# Weight of the SSIM term in the loss; the rest is L1. 0.5 beat gsplat's 0.2
+# on every metric at no cost.
+ssim_lambda: 0.5
+# Packed rasterization: less GPU memory, slightly slower.
+packed: false
+
+# Gaussian learning rates.
+# Positions are scaled by the scene size internally, so keep means_lr small.
+means_lr: 0.00005
+scales_lr: 0.005
+opacities_lr: 0.005
+quats_lr: 0.001
+
+# Generate masks before training when none are supplied.
+# Mask R-CNN masks people; U²-Net (models/skyseg.onnx) masks sky.
+mask_people: false
+mask_sky: false
+# Colour the splats are composited over, in [0, 1] per channel. Leave it out
+# and gsplat renders onto black instead. See doc/local_gsplat_training.md.
+background_color { red: 1.0 green: 1.0 blue: 1.0 }
+
+# Predict depth with VGGT-Omega and supervise training on it, when the
+# workspace's records hold no depths of their own. Off by default: it costs another pass
+# over the images and needs the depth model served alongside the others.
+run_depth: true
+# Weight of the depth term in the loss. 0.003 scored best in the depth weight
+# sweeps; from 0.01 up it costs PSNR (wiki: Benchmark - Depth Weight Sweep).
+depth_lambda_begin: 0.003
+# Voxel edge of the merged depth cloud, as a fraction of the scene scale.
+depth_voxel_factor: 0.001
+# Depth confidence floor for both the merged cloud and the depth term.
+depth_min_confidence: 0.9
