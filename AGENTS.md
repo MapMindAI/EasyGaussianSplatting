@@ -33,7 +33,7 @@ Mandatory rules for AI coding agents contributing to this repo. Direct user inst
 │   ├── benchmark/                # Parameter sweeps and their Markdown report.
 │   │   ├── evaluate_sweep.sh     # Each run's checkpoint in a sweep or workspace evaluated with another test_every.
 │   │   ├── grid_sweep.sh         # gsplat_train.sh once per combination of field values.
-│   │   ├── mask_gaussian_benchmark.sh # MCMC, DEFAULT, and DEFAULT with masks, compared in the HTML report.
+│   │   ├── mask_gaussian_benchmark.sh # MCMC, DEFAULT, and masked DEFAULT variants, compared in the HTML report.
 │   │   ├── sweep_common.sh       # Run step of the gsplat_train.sh sweeps.
 │   │   ├── summarize_gsplat_sweep_test.py # Report sections and PLY geometry.
 │   │   └── report/               # HTML comparison of finished runs (see §9).

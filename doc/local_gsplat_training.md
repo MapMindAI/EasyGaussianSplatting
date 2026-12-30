@@ -282,9 +282,12 @@ scenes, with `opacity_reg_weight` and `scale_reg_weight` at 0: DEFAULT prunes th
 Gaussians those penalties fade.
 
 In the container, `mapping/benchmark/mask_gaussian_benchmark.sh <workspace> [parameters.proto.txt] [field=value...]`
-runs the mask tests, then trains MCMC, DEFAULT, and DEFAULT with masks at two
-`mask_lambda` values and compares them in the
-[HTML report](tools.md#comparing-parameter-configurations).
+runs the mask tests, then trains MCMC, DEFAULT, DEFAULT with masks, and four
+masked variants that grow more Gaussians (higher `opacities_lr`, lower
+`grow_grad2d`, lower `mask_lambda`, and all three), and compares them in the
+[HTML report](tools.md#comparing-parameter-configurations). Without a parameters
+file, the DEFAULT runs use the config above and MCMC uses
+`gsplat_train_large.proto.txt`.
 
 ## Detail-aware splitting in MCMC
 
